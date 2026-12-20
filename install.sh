@@ -85,6 +85,21 @@ EOF
 
 have() { command -v "$1" >/dev/null 2>&1; }
 
+# polkit only watches policy directories that existed when it started. The one
+# under /usr/local is usually new, so polkit has to be told.
+policy_known() { pkaction --action-id dev.0xwulf.oppacrypt.open >/dev/null 2>&1; }
+activate_policy() {
+	have pkaction || return 0
+	! policy_known || return 0
+	$polkit_sudo systemctl reload polkit 2>/dev/null ||
+		$polkit_sudo systemctl try-restart polkit 2>/dev/null || true
+	if policy_known; then
+		ok "polkit knows the policy"
+	else
+		warn "polkit does not know the policy yet. Restart it: sudo systemctl restart polkit"
+	fi
+}
+
 # fetch URL DEST: download with curl, else wget. HTTPS only, unless a test or
 # mirror set OPPACRYPT_BASE_URL (then file:// is allowed too, for offline tests).
 fetch() {
@@ -351,6 +366,7 @@ main() {
 			die "cannot replace ${target_polkit_dir}/${POLKIT_FILE}"
 		}
 		ok "Installed polkit policy: ${POLKIT_DIR}/${POLKIT_FILE}"
+		[ -n "$root" ] || activate_policy
 	fi
 
 	# A binary that root runs must not be replaceable by an unprivileged user.

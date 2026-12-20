@@ -89,24 +89,28 @@ func invokingUser(euid, uid int, lookupEnv func(string) (string, bool)) (Owner, 
 	if euid == 0 {
 		sudoVal, sudoSet := lookupEnv("SUDO_UID")
 		pkexecVal, pkexecSet := lookupEnv("PKEXEC_UID")
-		if sudoSet && pkexecSet {
-			return Owner{}, errors.New("both SUDO_UID and PKEXEC_UID are set; refusing to guess caller identity")
-		}
-		switch {
-		case sudoSet:
-			n, err := parseUID("SUDO_UID", sudoVal)
-			if err != nil {
-				return Owner{}, err
-			}
-			uid = n
-			mode = CallerSudo
-		case pkexecSet:
+		if pkexecSet {
 			n, err := parseUID("PKEXEC_UID", pkexecVal)
 			if err != nil {
 				return Owner{}, err
 			}
 			uid = n
 			mode = CallerPkexec
+		}
+		if sudoSet {
+			n, err := parseUID("SUDO_UID", sudoVal)
+			if err != nil {
+				return Owner{}, err
+			}
+			// pkexec of polkit 128 sets SUDO_UID as well, to the same user. The
+			// stricter pkexec mode applies then.
+			if pkexecSet && n != uid {
+				return Owner{}, errors.New("SUDO_UID and PKEXEC_UID name different users; refusing to guess caller identity")
+			}
+			if !pkexecSet {
+				uid = n
+				mode = CallerSudo
+			}
 		}
 	}
 	u, err := user.LookupId(strconv.Itoa(uid))

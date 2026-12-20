@@ -6,6 +6,8 @@
   open and create always ask for admin authentication (auth_admin).
   close is allowed without a prompt in an active local session (yes), so
   locking vaults on screen lock or from the panel stays frictionless.
+  The messages name the password on purpose: people type the vault password
+  into this popup otherwise.
 -->
 <policyconfig>
   <vendor>0xWulf</vendor>
@@ -13,7 +15,9 @@
 
   <action id="dev.0xwulf.oppacrypt.open">
     <description>Open an encrypted vault</description>
-    <message>Open an encrypted vault</message>
+    <message>Enter your computer's sudo password here to approve opening the vault</message>
+    <message xml:lang="de">Gib hier das sudo-Passwort deines Computers ein, um das Öffnen des Tresors zu genehmigen</message>
+    <message xml:lang="zh_TW">請在此輸入這台電腦的 sudo 密碼，以核准開啟保險庫</message>
     <defaults>
       <allow_any>auth_admin</allow_any>
       <allow_inactive>auth_admin</allow_inactive>
@@ -25,7 +29,9 @@
 
   <action id="dev.0xwulf.oppacrypt.close">
     <description>Close an encrypted vault</description>
-    <message>Close an encrypted vault</message>
+    <message>Enter your computer's sudo password here to approve closing the vault</message>
+    <message xml:lang="de">Gib hier das sudo-Passwort deines Computers ein, um das Schließen des Tresors zu genehmigen</message>
+    <message xml:lang="zh_TW">請在此輸入這台電腦的 sudo 密碼，以核准關閉保險庫</message>
     <defaults>
       <allow_any>auth_admin</allow_any>
       <allow_inactive>auth_admin</allow_inactive>
@@ -37,7 +43,9 @@
 
   <action id="dev.0xwulf.oppacrypt.create">
     <description>Create an encrypted vault</description>
-    <message>Create an encrypted vault</message>
+    <message>Enter your computer's sudo password here to approve creating the vault</message>
+    <message xml:lang="de">Gib hier das sudo-Passwort deines Computers ein, um das Erstellen des Tresors zu genehmigen</message>
+    <message xml:lang="zh_TW">請在此輸入這台電腦的 sudo 密碼，以核准建立保險庫</message>
     <defaults>
       <allow_any>auth_admin</allow_any>
       <allow_inactive>auth_admin</allow_inactive>

@@ -10,6 +10,20 @@ version as the GitHub release notes.
 
 ## [Unreleased]
 
+## [0.6.2] - 2026-12-20
+
+Desktop use through `pkexec` works again on current systems, such as Omarchy.
+
+### Fixed
+- `open`, `close` and `create` work through `pkexec` of polkit 128 again. That
+  version also sets `SUDO_UID`, and oppacrypt-cli refused to run with "both
+  SUDO_UID and PKEXEC_UID are set". It still refuses if the two differ.
+- The system password popup says which password it wants: the sudo
+  password of the computer, not the vault password. In English, German and
+  Traditional Chinese.
+- `install.sh` makes polkit read the policy after the first install. Before,
+  polkit did not know it until its next restart.
+
 ## [0.6.1] - 2026-12-20
 
 Fixes from a security audit of 0.6.0. The audit found no way to become root or

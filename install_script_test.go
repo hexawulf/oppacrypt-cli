@@ -283,6 +283,52 @@ func TestInstallScript(t *testing.T) {
 	})
 }
 
+// polkit only watches policy directories that existed when it started, so the
+// first install has to make it read the new one.
+func TestInstallScriptActivatesPolicy(t *testing.T) {
+	script, err := os.ReadFile("install.sh")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct{ name, systemctl, calls, want string }{
+		{"known", "exit 9", "", ""},
+		{"reload", `[ "$1" = reload ] && : >"$STATE"`, "reload polkit\n", "polkit knows the policy"},
+		{"restart", `[ "$1" = try-restart ] && : >"$STATE"`, "reload polkit\ntry-restart polkit\n", "polkit knows the policy"},
+		{"unknown", "exit 1", "reload polkit\ntry-restart polkit\n", "warning: polkit does not know the policy yet"},
+	} {
+		for _, shell := range shells(t) {
+			t.Run(tc.name+"/"+filepath.Base(shell[len(shell)-1]), func(t *testing.T) {
+				dir := t.TempDir()
+				state, calls := filepath.Join(dir, "known"), filepath.Join(dir, "calls")
+				files := map[string]string{
+					"pkaction":  "#!/bin/sh\n[ -e \"$STATE\" ]\n",
+					"systemctl": "#!/bin/sh\necho \"$@\" >>\"$CALLS\"\n" + tc.systemctl + "\n",
+					// Only the function: main would install into the real /usr/local.
+					"script": strings.TrimSuffix(string(script), "main \"$@\"\n") + "polkit_sudo=\nactivate_policy\n",
+				}
+				if tc.name == "known" {
+					files["known"] = ""
+				}
+				for name, content := range files {
+					if err := os.WriteFile(filepath.Join(dir, name), []byte(content), 0o755); err != nil { //nolint:gosec // G306: stubs have to be executable
+						t.Fatal(err)
+					}
+				}
+				cmd := exec.Command(shell[0], append(append([]string{}, shell[1:]...), filepath.Join(dir, "script"))...) //nolint:gosec // G204: test shells
+				cmd.Env = append(os.Environ(), "PATH="+dir+":"+os.Getenv("PATH"), "STATE="+state, "CALLS="+calls, "NO_COLOR=1")
+				out, err := cmd.CombinedOutput()
+				if err != nil {
+					t.Fatalf("%v\n%s", err, out)
+				}
+				got, _ := os.ReadFile(calls)
+				if string(got) != tc.calls || !strings.Contains(string(out), tc.want) {
+					t.Errorf("calls %q, want %q; output:\n%s", got, tc.calls, out)
+				}
+			})
+		}
+	}
+}
+
 // TestInstallScriptMatchesRelease keeps install.sh, the Makefile and the
 // release workflow agreeing on asset names, so a rename cannot ship an
 // installer that 404s.
