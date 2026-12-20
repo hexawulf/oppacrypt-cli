@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/hexawulf/oppacrypt-cli/internal/session"
@@ -101,6 +102,10 @@ func TestPkexecAttack01_UnreadableVault(t *testing.T) {
 	if rc == exitOK {
 		t.Cleanup(func() { _, _ = session.Close("octest-a1") })
 		t.Fatalf("attack (1) succeeded: pkexec opened root-owned 0600 vault: out=%q err=%q", out, errStr)
+	}
+	// Refused for the right reason: the caller's own rights, at the first open.
+	if !strings.Contains(errStr, "permission denied") || !strings.Contains(errStr, vault) {
+		t.Fatalf("attack (1): refused, but not by the vault's permissions: %q", errStr)
 	}
 }
 
