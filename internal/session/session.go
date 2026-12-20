@@ -9,11 +9,13 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"math"
 	"os"
 	"os/exec"
 	"os/user"
 	"path/filepath"
 	"regexp"
+	"sort"
 	"strconv"
 	"strings"
 	"time"
@@ -39,6 +41,18 @@ var (
 	nameRE = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$`)
 )
 
+// CallerMode describes how the process was invoked.
+type CallerMode string
+
+const (
+	// CallerDirect means the process was invoked directly (not via sudo or pkexec).
+	CallerDirect CallerMode = "direct"
+	// CallerSudo means the process was invoked via sudo (SUDO_UID).
+	CallerSudo CallerMode = "sudo"
+	// CallerPkexec means the process was invoked via polkit pkexec (PKEXEC_UID).
+	CallerPkexec CallerMode = "pkexec"
+)
+
 // State describes one open vault.
 type State struct {
 	Name              string    `json:"name"`
@@ -50,23 +64,46 @@ type State struct {
 	ReadOnly          bool      `json:"read_only"`
 	CreatedMountpoint bool      `json:"created_mountpoint"`
 	Opened            time.Time `json:"opened"`
+	UID               *int      `json:"uid,omitempty"`
 }
 
 // Owner is the user a vault is opened for.
 type Owner struct {
 	UID, GID int
+	Groups   []int
 	Home     string
+	Mode     CallerMode
 }
 
-// InvokingUser returns the user behind sudo, or the current user.
+// InvokingUser returns the user behind sudo or pkexec, or the current user.
 func InvokingUser() (Owner, error) {
-	uid := os.Getuid()
-	if s := os.Getenv("SUDO_UID"); s != "" && os.Geteuid() == 0 {
-		n, err := strconv.Atoi(s)
-		if err != nil {
-			return Owner{}, fmt.Errorf("bad SUDO_UID %q", s)
+	return invokingUser(os.Geteuid(), os.Getuid(), os.LookupEnv)
+}
+
+func invokingUser(euid, uid int, lookupEnv func(string) (string, bool)) (Owner, error) {
+	mode := CallerDirect
+	if euid == 0 {
+		sudoVal, sudoSet := lookupEnv("SUDO_UID")
+		pkexecVal, pkexecSet := lookupEnv("PKEXEC_UID")
+		if sudoSet && pkexecSet {
+			return Owner{}, errors.New("both SUDO_UID and PKEXEC_UID are set; refusing to guess caller identity")
 		}
-		uid = n
+		switch {
+		case sudoSet:
+			n, err := parseUID("SUDO_UID", sudoVal)
+			if err != nil {
+				return Owner{}, err
+			}
+			uid = n
+			mode = CallerSudo
+		case pkexecSet:
+			n, err := parseUID("PKEXEC_UID", pkexecVal)
+			if err != nil {
+				return Owner{}, err
+			}
+			uid = n
+			mode = CallerPkexec
+		}
 	}
 	u, err := user.LookupId(strconv.Itoa(uid))
 	if err != nil {
@@ -76,7 +113,32 @@ func InvokingUser() (Owner, error) {
 	if err != nil {
 		return Owner{}, err
 	}
-	return Owner{UID: uid, GID: gid, Home: u.HomeDir}, nil
+	var groups []int
+	if gids, gerr := u.GroupIds(); gerr == nil {
+		groups = make([]int, 0, len(gids))
+		for _, gs := range gids {
+			if g, perr := strconv.Atoi(gs); perr == nil {
+				groups = append(groups, g)
+			}
+		}
+	}
+	return Owner{UID: uid, GID: gid, Groups: groups, Home: u.HomeDir, Mode: mode}, nil
+}
+
+func parseUID(name, raw string) (int, error) {
+	if raw == "" {
+		return 0, fmt.Errorf("bad %s %q", name, raw)
+	}
+	for i := 0; i < len(raw); i++ {
+		if raw[i] < '0' || raw[i] > '9' {
+			return 0, fmt.Errorf("bad %s %q", name, raw)
+		}
+	}
+	n, err := strconv.ParseUint(raw, 10, 32)
+	if err != nil || n > math.MaxInt32 {
+		return 0, fmt.Errorf("bad %s %q", name, raw)
+	}
+	return int(n), nil
 }
 
 // NameFor derives the default vault name from its file name.
@@ -216,6 +278,7 @@ func List() ([]State, error) {
 		}
 		out = append(out, s)
 	}
+	sort.Slice(out, func(i, j int) bool { return out[i].Name < out[j].Name })
 	return out, nil
 }
 
@@ -403,10 +466,12 @@ func Open(o OpenOptions) (st *State, err error) {
 	}
 	undo = append(undo, func() { _, _ = tool(nil, "umount", mp) })
 
+	ownerUID := o.Owner.UID
 	st = &State{
 		Name: name, Vault: abs, Loop: loop, Mapping: mapping, Mountpoint: mp,
 		FS: fs, ReadOnly: o.ReadOnly, CreatedMountpoint: created,
 		Opened: time.Now().UTC().Truncate(time.Second),
+		UID:    &ownerUID,
 	}
 	if err = writeState(st); err != nil {
 		return nil, err
@@ -471,9 +536,17 @@ func prepareMountpoint(mp string, own Owner, undo *[]func()) (created bool, err 
 // Close unmounts and unmaps the open vault matching target (a name or a
 // vault path). If the mountpoint is busy nothing is changed.
 func Close(target string) (*State, error) {
+	return CloseFor(target, Owner{Mode: CallerDirect})
+}
+
+// CloseFor unmounts and unmaps the open vault matching target on behalf of own.
+func CloseFor(target string, own Owner) (*State, error) {
 	st, err := Find(target)
 	if err != nil {
 		return nil, err
+	}
+	if own.Mode == CallerPkexec && st.UID == nil {
+		return st, fmt.Errorf("vault %q was opened without an owner record; close it with: sudo oppacrypt-cli close %s", st.Name, st.Name)
 	}
 	if mounted(st.Mountpoint) {
 		if _, err := tool(nil, "umount", st.Mountpoint); err != nil {

@@ -39,7 +39,7 @@ const usage = `Usage:
   oppacrypt-cli create         <vault> [--size 256M] [--fs exfat|ext4|none] [--pim N] [--dry-run]
   oppacrypt-cli open           <vault> [<mountpoint>] [--read-only] [--name NAME] [--pim N]
   oppacrypt-cli close          <vault|name>
-  oppacrypt-cli status         [<vault|name>] [--quiet]
+  oppacrypt-cli status         [<vault|name>] [--quiet] | --json [<vault>...]
   oppacrypt-cli verify         <vault> [--pim N]
   oppacrypt-cli passwd         <vault> [--pim N] [--new-pim N] [--dry-run]
   oppacrypt-cli header-restore <vault> [--pim N] [--dry-run]
@@ -522,6 +522,26 @@ func checkPasswordFD(fd int) error {
 	return errors.New(hint)
 }
 
+// fdReader reads directly from a caller-supplied file descriptor without
+// wrapping it in os.File (whose GC finalizer would close the borrowed fd).
+type fdReader int
+
+func (r fdReader) Read(p []byte) (int, error) {
+	for {
+		n, err := syscall.Read(int(r), p)
+		if errors.Is(err, syscall.EINTR) {
+			continue
+		}
+		if err != nil {
+			return 0, err
+		}
+		if n == 0 {
+			return 0, io.EOF
+		}
+		return n, nil
+	}
+}
+
 // readPassword reads the password from fd, or prompts on the terminal with
 // echo off when fd is negative, twice if confirm is set. It is never taken from the command line or
 // the environment.
@@ -530,8 +550,7 @@ func readPassword(fd int, confirm bool) ([]byte, error) {
 		if err := checkPasswordFD(fd); err != nil {
 			return nil, err
 		}
-		f := os.NewFile(uintptr(fd), "password-fd")
-		b, err := io.ReadAll(io.LimitReader(f, kdf.MaxPasswordLen+2))
+		b, err := io.ReadAll(io.LimitReader(fdReader(fd), kdf.MaxPasswordLen+2))
 		defer clear(b)
 		if err != nil {
 			return nil, fmt.Errorf("reading password from fd %d: %w", fd, err)
@@ -582,8 +601,7 @@ func readPasswordPair(fd int) ([]byte, []byte, error) {
 	if err := checkPasswordFD(fd); err != nil {
 		return nil, nil, err
 	}
-	f := os.NewFile(uintptr(fd), "password-fd")
-	b, err := io.ReadAll(io.LimitReader(f, 2*kdf.MaxPasswordLen+6))
+	b, err := io.ReadAll(io.LimitReader(fdReader(fd), 2*kdf.MaxPasswordLen+6))
 	defer clear(b)
 	if err != nil {
 		return nil, nil, fmt.Errorf("reading passwords from fd %d: %w", fd, err)

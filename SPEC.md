@@ -136,7 +136,7 @@ independently with tweak 256) is:
 oppacrypt-cli create         <vault> [--size 256M] [--fs exfat|ext4|none] [--pim N] [--dry-run]
 oppacrypt-cli open           <vault> [<mountpoint>] [--read-only] [--name NAME] [--pim N]
 oppacrypt-cli close          <vault|name>
-oppacrypt-cli status         [<vault|name>] [--quiet]
+oppacrypt-cli status         [<vault|name>] [--quiet] | --json [<vault>...]
 oppacrypt-cli verify         <vault> [--pim N]
 oppacrypt-cli passwd         <vault> [--pim N] [--new-pim N] [--dry-run]
 oppacrypt-cli header-restore <vault> [--pim N] [--dry-run]
@@ -194,7 +194,14 @@ open.
 - An existing mountpoint must be an empty directory with nothing mounted on
   it. A mountpoint that `open` created is removed again by `close`.
 - Runtime state in `/run/oppacrypt/<name>.json` (loop device, mapping,
-  mountpoint; no secrets). It disappears on reboot, like the mapping.
+  mountpoint, owner `uid`; no secrets). It disappears on reboot, like the
+  mapping. State files without `uid` (written by v0.5.0) remain readable,
+  but `pkexec` `close` refuses them and directs the caller to `sudo`.
+- `status --json [<vault>...]` outputs a single JSON object (schema version 1)
+  and exits 0 whenever the query succeeds:
+  `{"schema":1,"version":"0.6.0","open":[...],"vaults":[{"path":...,"state":"closed|open|open-elsewhere|missing|unreadable","name":...}]}`.
+  `open` contains every live recorded vault (including `uid`). Plain `status`
+  and `status --quiet` remain unchanged.
 - "Open" is detected from the kernel: a vault is open if any loop device is
   backed by the file. This also catches a vault opened by VeraCrypt or
   cryptsetup, and needs no root, so `status` and backup scripts can use it.
