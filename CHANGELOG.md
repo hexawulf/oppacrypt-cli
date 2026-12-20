@@ -10,6 +10,10 @@ version as the GitHub release notes.
 
 ## [Unreleased]
 
+## [0.6.2] - 2026-12-20
+
+Desktop use through `pkexec` works again on current systems, such as Omarchy.
+
 ### Fixed
 - `open`, `close` and `create` work through `pkexec` of polkit 128 again. That
   version also sets `SUDO_UID`, and oppacrypt-cli refused to run with "both

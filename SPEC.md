@@ -199,7 +199,7 @@ open.
   but `pkexec` `close` refuses them and directs the caller to `sudo`.
 - `status --json [<vault>...]` outputs a single JSON object (schema version 1)
   and exits 0 whenever the query succeeds:
-  `{"schema":1,"version":"0.6.1","open":[...],"vaults":[{"path":...,"state":"closed|open|open-elsewhere|missing|unreadable","name":...}]}`.
+  `{"schema":1,"version":"0.6.2","open":[...],"vaults":[{"path":...,"state":"closed|open|open-elsewhere|missing|unreadable","name":...}]}`.
   `open` contains every live recorded vault (including `uid`). Plain `status`
   and `status --quiet` remain unchanged.
 - "Open" is detected from the kernel: a vault is open if any loop device is
