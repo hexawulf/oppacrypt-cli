@@ -1,3 +1,7 @@
+<p align="center">
+  <img src="assets/oppacrypt.png" width="120" alt="Oppacrypt avatar: a teal robot helmet with a glowing visor and a padlock">
+</p>
+
 # 📘 oppacrypt-cli guide
 
 The full reference. The short version is the [README](../README.md); the format and design are in [SPEC.md](../SPEC.md).
