@@ -76,7 +76,17 @@ func Create(path string, size int64, password []byte, pim int) (err error) {
 		}
 	}()
 
-	if _, err = io.CopyN(f, rand.Reader, size); err != nil {
+	return CreateOnFile(f, l, password, pim)
+}
+
+// CreateOnFile populates an already-created file descriptor with random bytes
+// and both encrypted headers, then syncs it. Callers are responsible for
+// removing the file on error.
+func CreateOnFile(f *os.File, l Layout, password []byte, pim int) error {
+	if err := checkCreds(password, pim); err != nil {
+		return err
+	}
+	if _, err := io.CopyN(f, rand.Reader, l.Size); err != nil {
 		return fmt.Errorf("filling vault with random data: %w", err)
 	}
 
@@ -91,7 +101,7 @@ func Create(path string, size int64, password []byte, pim int) (err error) {
 	defer h.Wipe()
 	// VeraCrypt rejects an XTS key whose two halves are equal.
 	for {
-		if _, err = rand.Read(h.MasterKey[:]); err != nil {
+		if _, err := rand.Read(h.MasterKey[:]); err != nil {
 			return err
 		}
 		if !bytes.Equal(h.MasterKey[:32], h.MasterKey[32:]) {
@@ -102,7 +112,7 @@ func Create(path string, size int64, password []byte, pim int) (err error) {
 	// Backup first, primary last: the vault only becomes openable by the
 	// primary header once everything else is in place.
 	for _, off := range []int64{l.BackupOff, 0} {
-		if err = writeHeader(f, off, h, password, pim); err != nil {
+		if err := writeHeader(f, off, h, password, pim); err != nil {
 			return err
 		}
 	}

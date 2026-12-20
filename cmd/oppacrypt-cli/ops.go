@@ -9,9 +9,14 @@ import (
 	"os"
 	"path/filepath"
 
+	"github.com/hexawulf/oppacrypt-cli/internal/kdf"
 	"github.com/hexawulf/oppacrypt-cli/internal/session"
 	"github.com/hexawulf/oppacrypt-cli/internal/volume"
 )
+
+// invokingUserFn is overridden only in package-local tests to inject a
+// temporary home directory instead of touching the real user home.
+var invokingUserFn = session.InvokingUser
 
 func needRoot(what string, errw io.Writer) bool {
 	if os.Geteuid() == 0 {
@@ -36,30 +41,77 @@ func cmdOpen(args []string, out, errw io.Writer) int {
 	if !needRoot("open", errw) {
 		return exitError
 	}
+	own, err := invokingUserFn()
+	if err != nil {
+		fmt.Fprintln(errw, "oppacrypt-cli:", err)
+		return exitError
+	}
 	vault := pos[0]
 	mountpoint := ""
 	if len(pos) == 2 {
 		mountpoint = pos[1]
 	}
-	if rc := checkVault(vault, *pim, "close it first", errw); rc != exitOK {
-		return rc
-	}
-	own, err := session.InvokingUser()
-	if err != nil {
-		fmt.Fprintln(errw, "oppacrypt-cli:", err)
-		return exitError
-	}
-	pw, err := readPassword(*pwfd, false)
-	if err != nil {
-		fmt.Fprintln(errw, "oppacrypt-cli:", err)
-		return exitError
-	}
-	defer clear(pw)
 
-	r, err := volume.Open(vault, pw, *pim)
-	if err != nil {
-		fmt.Fprintln(errw, "oppacrypt-cli:", err)
-		return exitError
+	var vaultFile *os.File
+	var r *volume.Result
+	if own.Mode == session.CallerPkexec {
+		if mountpoint != "" {
+			fmt.Fprintln(errw, "oppacrypt-cli: custom mountpoint is not allowed under pkexec.")
+			return exitError
+		}
+		if !filepath.IsAbs(vault) {
+			fmt.Fprintf(errw, "oppacrypt-cli: vault path %q must be absolute under pkexec.\n", vault)
+			return exitError
+		}
+		if _, err := kdf.Iterations(*pim); err != nil {
+			fmt.Fprintln(errw, "oppacrypt-cli:", err)
+			return exitUsage
+		}
+		vf, canonical, err := session.OpenVaultForCaller(vault, *ro, own)
+		if err != nil {
+			fmt.Fprintln(errw, "oppacrypt-cli:", err)
+			return exitError
+		}
+		defer func() { _ = vf.Close() }()
+		l, err := volume.StatFile(vf)
+		if err != nil {
+			fmt.Fprintln(errw, "oppacrypt-cli:", err)
+			return exitError
+		}
+		if loop, _ := session.LoopFor(canonical); loop != "" {
+			fmt.Fprintf(errw, "oppacrypt-cli: %s is already open (%s); close it first.\n", canonical, loop)
+			return exitBusy
+		}
+		pw, err := readPassword(*pwfd, false)
+		if err != nil {
+			fmt.Fprintln(errw, "oppacrypt-cli:", err)
+			return exitError
+		}
+		defer clear(pw)
+
+		r, err = volume.OpenFile(vf, l, pw, *pim)
+		if err != nil {
+			fmt.Fprintln(errw, "oppacrypt-cli:", err)
+			return exitError
+		}
+		vault = canonical
+		vaultFile = vf
+	} else {
+		if rc := checkVault(vault, *pim, "close it first", errw); rc != exitOK {
+			return rc
+		}
+		pw, err := readPassword(*pwfd, false)
+		if err != nil {
+			fmt.Fprintln(errw, "oppacrypt-cli:", err)
+			return exitError
+		}
+		defer clear(pw)
+
+		r, err = volume.Open(vault, pw, *pim)
+		if err != nil {
+			fmt.Fprintln(errw, "oppacrypt-cli:", err)
+			return exitError
+		}
 	}
 	defer r.Wipe()
 	h := r.Usable()
@@ -71,7 +123,7 @@ func cmdOpen(args []string, out, errw io.Writer) int {
 	}
 
 	st, err := session.Open(session.OpenOptions{
-		Vault: vault, Name: *name, Mountpoint: mountpoint, ReadOnly: *ro,
+		Vault: vault, VaultFile: vaultFile, Name: *name, Mountpoint: mountpoint, ReadOnly: *ro,
 		Header: h, Layout: r.Layout, Owner: own,
 	})
 	switch {
@@ -105,7 +157,7 @@ func cmdClose(args []string, out, errw io.Writer) int {
 	if !needRoot("close", errw) {
 		return exitError
 	}
-	own, err := session.InvokingUser()
+	own, err := invokingUserFn()
 	if err != nil {
 		fmt.Fprintln(errw, "oppacrypt-cli:", err)
 		return exitError
