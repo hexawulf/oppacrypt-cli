@@ -39,6 +39,10 @@ var (
 	ErrNotOpen = errors.New("not open")
 
 	nameRE = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$`)
+
+	// Test-only hooks for TOCTOU attack tests; always nil in production.
+	beforeAttachHook func()
+	beforeMountHook  func()
 )
 
 // CallerMode describes how the process was invoked.
@@ -315,10 +319,7 @@ func attach(vault, mapping string, h *header.Header, l volume.Layout, readOnly b
 	if loop, err = tool(nil, "losetup", append(args, vault)...); err != nil {
 		return "", err
 	}
-	table := make([]byte, 0, 256)
-	table = fmt.Appendf(table, "0 %d crypt aes-xts-plain64 ", l.DataSectors)
-	table = hex.AppendEncode(table, h.MasterKey[:])
-	table = fmt.Appendf(table, " %d %s %d\n", volume.DataOffset/volume.SectorSize, loop, volume.DataOffset/volume.SectorSize)
+	table := buildDMTable(l.DataSectors, h.MasterKey[:], loop)
 	defer clear(table)
 
 	dmArgs := []string{"create", mapping}
@@ -330,6 +331,14 @@ func attach(vault, mapping string, h *header.Header, l volume.Layout, readOnly b
 		return "", err
 	}
 	return loop, nil
+}
+
+func buildDMTable(dataSectors int64, masterKey []byte, loop string) []byte {
+	table := make([]byte, 0, 256)
+	table = fmt.Appendf(table, "0 %d crypt aes-xts-plain64 ", dataSectors)
+	table = hex.AppendEncode(table, masterKey)
+	table = fmt.Appendf(table, " %d %s %d\n", volume.DataOffset/volume.SectorSize, loop, volume.DataOffset/volume.SectorSize)
+	return table
 }
 
 func detach(mapping, loop string) error {
@@ -369,7 +378,26 @@ func Format(vault string, h *header.Header, l volume.Layout, fs string, own Owne
 	if err != nil {
 		return err
 	}
+	return formatMapped(mapping, loop, fs, own)
+}
+
+// FormatFD writes a new filesystem into an already-open vault file descriptor
+// without re-opening by path.
+func FormatFD(f *os.File, vaultPath string, h *header.Header, l volume.Layout, fs string, own Owner) error {
+	if fs != "exfat" && fs != "ext4" {
+		return fmt.Errorf("unsupported filesystem %q", fs)
+	}
+	mapping := fmt.Sprintf("%sformat-%d", mappingPrefix, os.Getpid())
+	loop, err := attachFD(f, vaultPath, mapping, h, l, false)
+	if err != nil {
+		return err
+	}
+	return formatMapped(mapping, loop, fs, own)
+}
+
+func formatMapped(mapping, loop, fs string, own Owner) error {
 	dev := "/dev/mapper/" + mapping
+	var err error
 	if fs == "exfat" {
 		_, err = tool(nil, "mkfs.exfat", "-L", "OPPACRYPT", dev)
 	} else {
@@ -385,8 +413,9 @@ func Format(vault string, h *header.Header, l volume.Layout, fs string, own Owne
 // OpenOptions are the inputs to Open.
 type OpenOptions struct {
 	Vault      string
-	Name       string // "" derives it from the file name
-	Mountpoint string // "" means <home>/Oppacrypt/<name>
+	VaultFile  *os.File // optional already-open vault fd (used in pkexec mode)
+	Name       string   // "" derives it from the file name
+	Mountpoint string   // "" means <home>/Oppacrypt/<name>
 	ReadOnly   bool
 	Header     *header.Header
 	Layout     volume.Layout
@@ -396,10 +425,41 @@ type OpenOptions struct {
 // Open attaches, maps and mounts a vault and records it. On any failure it
 // undoes the steps already taken.
 func Open(o OpenOptions) (st *State, err error) {
-	abs, err := resolve(o.Vault)
-	if err != nil {
-		return nil, err
+	strict := o.Owner.Mode == CallerPkexec
+	if strict {
+		if o.Mountpoint != "" {
+			return nil, errors.New("custom mountpoint is not allowed under pkexec")
+		}
+		if !filepath.IsAbs(o.Vault) {
+			return nil, fmt.Errorf("vault path %q must be absolute under pkexec", o.Vault)
+		}
 	}
+
+	var vaultFile *os.File
+	var abs string
+	switch {
+	case o.VaultFile != nil:
+		vaultFile = o.VaultFile
+		if cur, rerr := os.Readlink(fmt.Sprintf("/proc/self/fd/%d", vaultFile.Fd())); rerr == nil && !strings.HasSuffix(cur, " (deleted)") {
+			abs = cur
+		} else {
+			abs = o.Vault
+		}
+	case strict:
+		vf, canonical, oerr := OpenVaultForCaller(o.Vault, o.ReadOnly, o.Owner)
+		if oerr != nil {
+			return nil, oerr
+		}
+		defer func() { _ = vf.Close() }()
+		vaultFile = vf
+		abs = canonical
+	default:
+		abs, err = resolve(o.Vault)
+		if err != nil {
+			return nil, err
+		}
+	}
+
 	name := o.Name
 	if name == "" {
 		if name, err = NameFor(abs); err != nil {
@@ -416,14 +476,6 @@ func Open(o OpenOptions) (st *State, err error) {
 		return nil, fmt.Errorf("the name %q is in use by another open vault: %w", name, ErrBusy)
 	}
 
-	mp := o.Mountpoint
-	if mp == "" {
-		mp = filepath.Join(o.Owner.Home, "Oppacrypt", name)
-	}
-	if mp, err = filepath.Abs(mp); err != nil {
-		return nil, err
-	}
-
 	var undo []func()
 	defer func() {
 		if err != nil {
@@ -433,12 +485,42 @@ func Open(o OpenOptions) (st *State, err error) {
 		}
 	}()
 
-	created, err := prepareMountpoint(mp, o.Owner, &undo)
-	if err != nil {
-		return nil, err
+	var mp string
+	var mpFD = -1
+	var created bool
+	if strict {
+		mpFD, mp, created, err = prepareMountpointStrict(name, o.Owner, &undo)
+		if err != nil {
+			return nil, err
+		}
+		defer func() {
+			if mpFD >= 0 {
+				_ = closeFD(mpFD)
+			}
+		}()
+	} else {
+		mp = o.Mountpoint
+		if mp == "" {
+			mp = filepath.Join(o.Owner.Home, "Oppacrypt", name)
+		}
+		if mp, err = filepath.Abs(mp); err != nil {
+			return nil, err
+		}
+		created, err = prepareMountpoint(mp, o.Owner, &undo)
+		if err != nil {
+			return nil, err
+		}
 	}
 
-	loop, err := attach(abs, mapping, o.Header, o.Layout, o.ReadOnly)
+	if beforeAttachHook != nil {
+		beforeAttachHook()
+	}
+	var loop string
+	if vaultFile != nil {
+		loop, err = attachFD(vaultFile, abs, mapping, o.Header, o.Layout, o.ReadOnly)
+	} else {
+		loop, err = attach(abs, mapping, o.Header, o.Layout, o.ReadOnly)
+	}
 	if err != nil {
 		return nil, err
 	}
@@ -461,8 +543,17 @@ func Open(o OpenOptions) (st *State, err error) {
 	if o.ReadOnly {
 		opts = "ro," + opts
 	}
-	if _, err = tool(nil, "mount", "-t", fs, "-o", opts, dev, mp); err != nil {
-		return nil, err
+	if beforeMountHook != nil {
+		beforeMountHook()
+	}
+	if strict {
+		if err = mountOnFD(dev, mpFD, mp, fs, o.ReadOnly, o.Owner); err != nil {
+			return nil, err
+		}
+	} else {
+		if _, err = tool(nil, "mount", "-t", fs, "-o", opts, dev, mp); err != nil {
+			return nil, err
+		}
 	}
 	undo = append(undo, func() { _, _ = tool(nil, "umount", mp) })
 
@@ -541,14 +632,33 @@ func Close(target string) (*State, error) {
 
 // CloseFor unmounts and unmaps the open vault matching target on behalf of own.
 func CloseFor(target string, own Owner) (*State, error) {
+	if own.Mode == CallerPkexec && CheckName(target) != nil && !filepath.IsAbs(target) {
+		return nil, fmt.Errorf("vault path %q must be absolute under pkexec", target)
+	}
 	st, err := Find(target)
 	if err != nil {
 		return nil, err
 	}
-	if own.Mode == CallerPkexec && st.UID == nil {
-		return st, fmt.Errorf("vault %q was opened without an owner record; close it with: sudo oppacrypt-cli close %s", st.Name, st.Name)
-	}
-	if mounted(st.Mountpoint) {
+	if own.Mode == CallerPkexec {
+		if st.UID == nil {
+			return st, fmt.Errorf("vault %q was opened without an owner record; close it with: sudo oppacrypt-cli close %s", st.Name, st.Name)
+		}
+		if *st.UID != own.UID {
+			return st, fmt.Errorf("vault %q belongs to uid %d, not uid %d", st.Name, *st.UID, own.UID)
+		}
+		isMounted, matches, merr := mountSourceMatches(st.Mountpoint, "/dev/mapper/"+st.Mapping)
+		if merr != nil {
+			return st, merr
+		}
+		if isMounted {
+			if !matches {
+				return st, fmt.Errorf("mount at %s does not belong to mapping %s; refusing to unmount", st.Mountpoint, st.Mapping)
+			}
+			if _, err := tool(nil, "umount", st.Mountpoint); err != nil {
+				return st, fmt.Errorf("%w: %v", ErrBusy, err)
+			}
+		}
+	} else if mounted(st.Mountpoint) {
 		if _, err := tool(nil, "umount", st.Mountpoint); err != nil {
 			return st, fmt.Errorf("%w: %v", ErrBusy, err)
 		}
@@ -560,7 +670,13 @@ func CloseFor(target string, own Owner) (*State, error) {
 		return st, err
 	}
 	if st.CreatedMountpoint {
-		_ = os.Remove(st.Mountpoint) // only succeeds if empty
+		if own.Mode == CallerPkexec {
+			_ = AsFSUser(own, func() error {
+				return os.Remove(st.Mountpoint)
+			})
+		} else {
+			_ = os.Remove(st.Mountpoint) // only succeeds if empty
+		}
 	}
 	return st, nil
 }
