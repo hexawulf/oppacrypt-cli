@@ -10,6 +10,10 @@ version as the GitHub release notes.
 
 ## [Unreleased]
 
+### Fixed
+- `install.sh` makes polkit read the policy after the first install. Before,
+  polkit did not know it until its next restart.
+
 ## [0.6.1] - 2026-12-20
 
 Fixes from a security audit of 0.6.0. The audit found no way to become root or
