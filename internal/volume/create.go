@@ -10,8 +10,8 @@ import (
 	"path/filepath"
 	"syscall"
 
-	"github.com/hexawulf/ironykeys/internal/header"
-	"github.com/hexawulf/ironykeys/internal/kdf"
+	"github.com/hexawulf/oppacrypt-cli/internal/header"
+	"github.com/hexawulf/oppacrypt-cli/internal/kdf"
 )
 
 // CheckCreate reports whether a vault of the given size can be created at

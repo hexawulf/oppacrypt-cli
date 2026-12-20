@@ -1,6 +1,6 @@
 //go:build interop
 
-// Package interop checks IronyKeys vaults against the official VeraCrypt
+// Package interop checks oppacrypt-cli vaults against the official VeraCrypt
 // and cryptsetup. It needs root, loop devices and dm-crypt, so it is behind
 // a build tag:
 //
@@ -20,13 +20,13 @@ import (
 
 	"golang.org/x/crypto/xts"
 
-	"github.com/hexawulf/ironykeys/internal/volume"
+	"github.com/hexawulf/oppacrypt-cli/internal/volume"
 )
 
 const (
 	pass   = "interop-test-password"
 	vcSlot = "61" // VeraCrypt slot, gives /dev/mapper/veracrypt61
-	csName = "ik-interop"
+	csName = "oc-interop"
 )
 
 func run(t *testing.T, stdin string, name string, args ...string) string {
@@ -161,7 +161,7 @@ func TestCreatedVaultOpensElsewhere(t *testing.T) {
 			}
 			csClose(t)
 
-			// 5. IronyKeys still verifies both headers, and its master key
+			// 5. oppacrypt-cli still verifies both headers, and its master key
 			//    decrypts both sectors straight from the file.
 			r, err := volume.Verify(vault, []byte(pass), pim)
 			if err != nil || r.Primary.Err != nil || r.Backup.Err != nil {

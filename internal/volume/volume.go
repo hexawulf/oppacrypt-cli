@@ -9,8 +9,8 @@ import (
 	"os"
 	"sync"
 
-	"github.com/hexawulf/ironykeys/internal/header"
-	"github.com/hexawulf/ironykeys/internal/kdf"
+	"github.com/hexawulf/oppacrypt-cli/internal/header"
+	"github.com/hexawulf/oppacrypt-cli/internal/kdf"
 )
 
 const (
@@ -23,12 +23,12 @@ const (
 	DataOffset = 2 * HeaderAreaSize
 	// Overhead is the total space used by the four header areas.
 	Overhead = 4 * HeaderAreaSize
-	// MinSize is the smallest vault IronyKeys handles.
+	// MinSize is the smallest vault oppacrypt-cli handles.
 	MinSize = 4 << 20
 )
 
 // ErrProfile means the volume is valid VeraCrypt but outside the one profile
-// IronyKeys supports.
+// oppacrypt-cli supports.
 var ErrProfile = errors.New("volume is outside the supported profile")
 
 // Layout describes what can be known about a file without the password.

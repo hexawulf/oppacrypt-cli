@@ -7,7 +7,7 @@ import (
 )
 
 func TestCheckNameAndNameFor(t *testing.T) {
-	for _, good := range []string{"a", "IronyKeys", "vault_1-2"} {
+	for _, good := range []string{"a", "MyKeys", "vault_1-2"} {
 		if err := CheckName(good); err != nil {
 			t.Errorf("CheckName(%q) = %v", good, err)
 		}
@@ -17,7 +17,7 @@ func TestCheckNameAndNameFor(t *testing.T) {
 			t.Errorf("CheckName(%q) accepted", bad)
 		}
 	}
-	if got, err := NameFor("/home/you/vaults/IronyKeys.vc"); err != nil || got != "IronyKeys" {
+	if got, err := NameFor("/home/you/vaults/MyKeys.vc"); err != nil || got != "MyKeys" {
 		t.Errorf("NameFor = %q, %v", got, err)
 	}
 	if _, err := NameFor("/home/you/vaults/.vc"); err == nil {
@@ -39,7 +39,7 @@ func TestListRejectsInvalidName(t *testing.T) {
 	StateDir = t.TempDir()
 	defer func() { StateDir = old }()
 
-	st := &State{Name: "valid_vault", Vault: "/tmp/v.vc", Mapping: "ironykeys-valid_vault", Mountpoint: "/tmp/m"}
+	st := &State{Name: "valid_vault", Vault: "/tmp/v.vc", Mapping: "oppacrypt-valid_vault", Mountpoint: "/tmp/m"}
 	if err := writeState(st); err != nil {
 		t.Fatal(err)
 	}

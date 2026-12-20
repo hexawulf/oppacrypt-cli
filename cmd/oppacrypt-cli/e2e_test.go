@@ -9,30 +9,30 @@ import (
 	"testing"
 )
 
-// Black-box E2E tests: they run the compiled ironykeys binary as a subprocess,
-// rootless, against throwaway vaults in t.TempDir(). Set IRONYKEYS_BIN to run
+// Black-box E2E tests: they run the compiled oppacrypt-cli binary as a subprocess,
+// rootless, against throwaway vaults in t.TempDir(). Set OPPACRYPT_BIN to run
 // the same suite against a downloaded release binary (the "live" check):
 //
-//	IRONYKEYS_BIN=./dist/ironykeys-linux-arm64 go test -run TestE2E -v ./cmd/ironykeys
+//	OPPACRYPT_BIN=./dist/oppacrypt-cli-linux-arm64 go test -run TestE2E -v ./cmd/oppacrypt-cli
 //
 // The CLI contract is frozen: command names, flags, exit codes (docs/GUIDE.md "Exit
-// codes"), the first line of `ironykeys version` and `status --quiet` exiting
+// codes"), the first line of `oppacrypt-cli version` and `status --quiet` exiting
 // 4 when a vault is open (a backup cron depends on it).
 
 const fixtureRel = "../../testdata/ref-aes-sha512.vc"
 const fixturePass = "ironykeys-test-vector"
 
-// e2eBin returns the binary under test: IRONYKEYS_BIN when set, otherwise a
+// e2eBin returns the binary under test: OPPACRYPT_BIN when set, otherwise a
 // fresh build of this package.
 func e2eBin(t *testing.T) string {
 	t.Helper()
-	if b := os.Getenv("IRONYKEYS_BIN"); b != "" {
+	if b := os.Getenv("OPPACRYPT_BIN"); b != "" {
 		if _, err := os.Stat(b); err != nil {
-			t.Fatalf("IRONYKEYS_BIN=%s: %v", b, err)
+			t.Fatalf("OPPACRYPT_BIN=%s: %v", b, err)
 		}
 		return b
 	}
-	bin := filepath.Join(t.TempDir(), "ironykeys")
+	bin := filepath.Join(t.TempDir(), "oppacrypt-cli")
 	out, err := exec.Command("go", "build", "-o", bin, ".").CombinedOutput()
 	if err != nil {
 		t.Fatalf("go build: %v\n%s", err, out)
@@ -71,8 +71,8 @@ func TestE2EVersionAndHelp(t *testing.T) {
 		t.Fatalf("version rc=%d", rc)
 	}
 	first := strings.SplitN(strings.TrimSpace(out), "\n", 2)[0]
-	if !regexp.MustCompile(`^ironykeys \d+\.\d+\.\d+$`).MatchString(first) {
-		t.Errorf("version first line %q, want 'ironykeys X.Y.Z'", first)
+	if !regexp.MustCompile(`^oppacrypt-cli \d+\.\d+\.\d+$`).MatchString(first) {
+		t.Errorf("version first line %q, want 'oppacrypt-cli X.Y.Z'", first)
 	}
 	rc, out, _ = runBin(t, bin, "", nil, "help")
 	if rc != 0 || !strings.Contains(out, "Usage:") {

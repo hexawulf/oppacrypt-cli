@@ -1,4 +1,4 @@
-// Command ironykeys creates and opens fixed-size encrypted vault files in
+// Command oppacrypt-cli creates and opens fixed-size encrypted vault files in
 // the VeraCrypt format. See SPEC.md.
 package main
 
@@ -16,13 +16,13 @@ import (
 	"golang.org/x/sys/unix"
 	"golang.org/x/term"
 
-	"github.com/hexawulf/ironykeys/internal/header"
-	"github.com/hexawulf/ironykeys/internal/kdf"
-	"github.com/hexawulf/ironykeys/internal/session"
-	"github.com/hexawulf/ironykeys/internal/volume"
+	"github.com/hexawulf/oppacrypt-cli/internal/header"
+	"github.com/hexawulf/oppacrypt-cli/internal/kdf"
+	"github.com/hexawulf/oppacrypt-cli/internal/session"
+	"github.com/hexawulf/oppacrypt-cli/internal/volume"
 )
 
-var version = "0.4.0"
+var version = "0.5.0"
 
 // Exit codes, SPEC.md section 4.2.
 const (
@@ -36,18 +36,18 @@ const (
 )
 
 const usage = `Usage:
-  ironykeys create         <vault> [--size 256M] [--fs exfat|ext4|none] [--pim N] [--dry-run]
-  ironykeys open           <vault> [<mountpoint>] [--read-only] [--name NAME] [--pim N]
-  ironykeys close          <vault|name>
-  ironykeys status         [<vault|name>] [--quiet]
-  ironykeys verify         <vault> [--pim N]
-  ironykeys passwd         <vault> [--pim N] [--new-pim N] [--dry-run]
-  ironykeys header-restore <vault> [--pim N] [--dry-run]
-  ironykeys info           <vault>
-  ironykeys version
+  oppacrypt-cli create         <vault> [--size 256M] [--fs exfat|ext4|none] [--pim N] [--dry-run]
+  oppacrypt-cli open           <vault> [<mountpoint>] [--read-only] [--name NAME] [--pim N]
+  oppacrypt-cli close          <vault|name>
+  oppacrypt-cli status         [<vault|name>] [--quiet]
+  oppacrypt-cli verify         <vault> [--pim N]
+  oppacrypt-cli passwd         <vault> [--pim N] [--new-pim N] [--dry-run]
+  oppacrypt-cli header-restore <vault> [--pim N] [--dry-run]
+  oppacrypt-cli info           <vault>
+  oppacrypt-cli version
 
 create          Write a new fixed-size vault and format it. Never overwrites a file.
-open            Unlock a vault and mount it (default: ~/IronyKeys/<name>).
+open            Unlock a vault and mount it (default: ~/Oppacrypt/<name>).
 close           Unmount and lock an open vault.
 status          List open vaults, or say whether one is open.
                 With --quiet: no output, exit 4 if open, 0 if closed.
@@ -85,11 +85,11 @@ func run(args []string, out, errw io.Writer) int {
 	case "info":
 		return cmdInfo(args[1:], out, errw)
 	case "version", "--version":
-		fmt.Fprintln(out, "ironykeys", version)
+		fmt.Fprintln(out, "oppacrypt-cli", version)
 		return exitOK
 	case "help", "-h", "--help":
 		fmt.Fprint(out, usage)
-		fmt.Fprintf(out, "IronyKeys %s · Erling Wulf Weinreich (0xWulf) · dev@0xwulf.dev · release notes: github.com/hexawulf/ironykeys/releases\n", version)
+		fmt.Fprintf(out, "oppacrypt-cli %s · Erling Wulf Weinreich (0xWulf) · dev@0xwulf.dev · release notes: github.com/hexawulf/oppacrypt-cli/releases\n", version)
 		return exitOK
 	case "open":
 		return cmdOpen(args[1:], out, errw)
@@ -98,7 +98,7 @@ func run(args []string, out, errw io.Writer) int {
 	case "status":
 		return cmdStatus(args[1:], out, errw)
 	}
-	fmt.Fprintf(errw, "ironykeys: unknown command %q\n\n%s", args[0], usage)
+	fmt.Fprintf(errw, "oppacrypt-cli: unknown command %q\n\n%s", args[0], usage)
 	return exitUsage
 }
 
@@ -128,7 +128,7 @@ func cmdInfo(args []string, out, errw io.Writer) int {
 	}
 	l, err := volume.Stat(pos[0])
 	if err != nil {
-		fmt.Fprintln(errw, "ironykeys:", err)
+		fmt.Fprintln(errw, "oppacrypt-cli:", err)
 		return exitError
 	}
 	fmt.Fprintf(out, "File:          %s\n", pos[0])
@@ -140,7 +140,7 @@ func cmdInfo(args []string, out, errw io.Writer) int {
 	} else {
 		fmt.Fprintln(out, "Open:          no")
 	}
-	fmt.Fprintln(out, "The size fits a vault. Whether this is one cannot be known without the password; run 'ironykeys verify'.")
+	fmt.Fprintln(out, "The size fits a vault. Whether this is one cannot be known without the password; run 'oppacrypt-cli verify'.")
 	return exitOK
 }
 
@@ -183,27 +183,27 @@ func cmdCreate(args []string, out, errw io.Writer) int {
 	}
 	size, err := parseSize(*sizeArg)
 	if err != nil {
-		fmt.Fprintf(errw, "ironykeys: invalid --size %q\n", *sizeArg)
+		fmt.Fprintf(errw, "oppacrypt-cli: invalid --size %q\n", *sizeArg)
 		return exitUsage
 	}
 	iters, err := kdf.Iterations(*pim)
 	if err != nil {
-		fmt.Fprintln(errw, "ironykeys:", err)
+		fmt.Fprintln(errw, "oppacrypt-cli:", err)
 		return exitUsage
 	}
 	switch *fsType {
 	case "exfat", "ext4", "none":
 	default:
-		fmt.Fprintf(errw, "ironykeys: invalid --fs %q\n", *fsType)
+		fmt.Fprintf(errw, "oppacrypt-cli: invalid --fs %q\n", *fsType)
 		return exitUsage
 	}
 	l, err := volume.CheckCreate(pos[0], size)
 	if err != nil {
-		fmt.Fprintln(errw, "ironykeys:", err)
+		fmt.Fprintln(errw, "oppacrypt-cli:", err)
 		return exitError
 	}
 	if *fsType != "none" && !*dry && os.Geteuid() != 0 {
-		fmt.Fprintln(errw, "ironykeys: formatting needs root; run with sudo, or pass --fs none for an unformatted vault.")
+		fmt.Fprintln(errw, "oppacrypt-cli: formatting needs root; run with sudo, or pass --fs none for an unformatted vault.")
 		return exitError
 	}
 	if *dry {
@@ -216,18 +216,18 @@ func cmdCreate(args []string, out, errw io.Writer) int {
 	}
 	pw, err := readPassword(*pwfd, true)
 	if err != nil {
-		fmt.Fprintln(errw, "ironykeys:", err)
+		fmt.Fprintln(errw, "oppacrypt-cli:", err)
 		return exitError
 	}
 	defer clear(pw)
 	if err := volume.Create(pos[0], size, pw, *pim); err != nil {
-		fmt.Fprintln(errw, "ironykeys:", err)
+		fmt.Fprintln(errw, "oppacrypt-cli:", err)
 		return exitError
 	}
 	// Read the new vault back before reporting success.
 	r, err := volume.Verify(pos[0], pw, *pim)
 	if err != nil || r.Primary.Err != nil || r.Backup.Err != nil {
-		fmt.Fprintln(errw, "ironykeys: the vault was written but did not verify; do not use it:", pos[0])
+		fmt.Fprintln(errw, "oppacrypt-cli: the vault was written but did not verify; do not use it:", pos[0])
 		return exitError
 	}
 	defer r.Wipe()
@@ -252,7 +252,7 @@ func cmdCreate(args []string, out, errw io.Writer) int {
 		if err != nil {
 			// This run created the file, so removing it loses nothing.
 			_ = os.Remove(pos[0])
-			fmt.Fprintln(errw, "ironykeys: create failed, vault removed:", err)
+			fmt.Fprintln(errw, "oppacrypt-cli: create failed, vault removed:", err)
 			return exitError
 		}
 	}
@@ -286,16 +286,16 @@ func openCreated(path string, size int64) (*os.File, error) {
 // exit code on failure.
 func checkVault(vault string, pim int, closedAction string, errw io.Writer) int {
 	if _, err := kdf.Iterations(pim); err != nil {
-		fmt.Fprintln(errw, "ironykeys:", err)
+		fmt.Fprintln(errw, "oppacrypt-cli:", err)
 		return exitUsage
 	}
 	if _, err := volume.Stat(vault); err != nil {
-		fmt.Fprintln(errw, "ironykeys:", err)
+		fmt.Fprintln(errw, "oppacrypt-cli:", err)
 		return exitError
 	}
 	if closedAction != "" {
 		if loop, _ := session.LoopFor(vault); loop != "" {
-			fmt.Fprintf(errw, "ironykeys: %s is already open (%s); %s.\n", vault, loop, closedAction)
+			fmt.Fprintf(errw, "oppacrypt-cli: %s is already open (%s); %s.\n", vault, loop, closedAction)
 			return exitBusy
 		}
 	}
@@ -317,14 +317,14 @@ func cmdVerify(args []string, out, errw io.Writer) int {
 	}
 	pw, err := readPassword(*pwfd, false)
 	if err != nil {
-		fmt.Fprintln(errw, "ironykeys:", err)
+		fmt.Fprintln(errw, "oppacrypt-cli:", err)
 		return exitError
 	}
 	defer clear(pw)
 
 	r, err := volume.Verify(pos[0], pw, *pim)
 	if err != nil {
-		fmt.Fprintln(errw, "ironykeys:", err)
+		fmt.Fprintln(errw, "oppacrypt-cli:", err)
 		return exitError
 	}
 	defer r.Wipe()
@@ -337,7 +337,7 @@ func cmdVerify(args []string, out, errw io.Writer) int {
 		fmt.Fprintf(out, "Vault OK: %d-byte data area, AES-256-XTS, PBKDF2-SHA512.\n", r.Layout.DataSize)
 		return exitOK
 	case pe == nil || be == nil:
-		fmt.Fprintln(errw, "ironykeys: one header is good and one is not; run 'ironykeys header-restore' to repair it.")
+		fmt.Fprintln(errw, "oppacrypt-cli: one header is good and one is not; run 'oppacrypt-cli header-restore' to repair it.")
 		return exitOneHeaderOK
 	}
 	return noHeader(r, errw)
@@ -361,7 +361,7 @@ func cmdPasswd(args []string, out, errw io.Writer) int {
 	}
 	targetIters, err := kdf.Iterations(targetPIM)
 	if err != nil {
-		fmt.Fprintln(errw, "ironykeys:", err)
+		fmt.Fprintln(errw, "oppacrypt-cli:", err)
 		return exitUsage
 	}
 	vault := pos[0]
@@ -376,7 +376,7 @@ func cmdPasswd(args []string, out, errw io.Writer) int {
 		oldPW, err = promptPassword("Current vault password: ", "", false)
 	}
 	if err != nil {
-		fmt.Fprintln(errw, "ironykeys:", err)
+		fmt.Fprintln(errw, "oppacrypt-cli:", err)
 		return exitError
 	}
 	defer clear(oldPW)
@@ -384,7 +384,7 @@ func cmdPasswd(args []string, out, errw io.Writer) int {
 
 	r, err := volume.Verify(vault, oldPW, *pim)
 	if err != nil {
-		fmt.Fprintln(errw, "ironykeys:", err)
+		fmt.Fprintln(errw, "oppacrypt-cli:", err)
 		return exitError
 	}
 	defer r.Wipe()
@@ -393,15 +393,15 @@ func cmdPasswd(args []string, out, errw io.Writer) int {
 		return noHeader(r, errw)
 	}
 	if r.Primary.Err != nil {
-		fmt.Fprintln(errw, "ironykeys: warning: the primary header is damaged; using the backup header to recover the master key.")
+		fmt.Fprintln(errw, "oppacrypt-cli: warning: the primary header is damaged; using the backup header to recover the master key.")
 	} else if r.Backup.Err != nil {
-		fmt.Fprintln(errw, "ironykeys: warning: the backup header is damaged; both headers will be rewritten.")
+		fmt.Fprintln(errw, "oppacrypt-cli: warning: the backup header is damaged; both headers will be rewritten.")
 	}
 
 	if *pwfd < 0 {
 		newPW, err = promptPassword("New vault password: ", "Repeat new password: ", true)
 		if err != nil {
-			fmt.Fprintln(errw, "ironykeys:", err)
+			fmt.Fprintln(errw, "oppacrypt-cli:", err)
 			return exitError
 		}
 		defer clear(newPW)
@@ -411,7 +411,7 @@ func cmdPasswd(args []string, out, errw io.Writer) int {
 		return exitOK
 	}
 	if err := volume.RewriteHeaders(vault, h, newPW, targetPIM); err != nil {
-		fmt.Fprintln(errw, "ironykeys:", err)
+		fmt.Fprintln(errw, "oppacrypt-cli:", err)
 		return exitError
 	}
 	fmt.Fprintf(out, "Password updated for %s. Both headers re-encrypted and verified.\n", vault)
@@ -435,14 +435,14 @@ func cmdHeaderRestore(args []string, out, errw io.Writer) int {
 	}
 	pw, err := readPassword(*pwfd, false)
 	if err != nil {
-		fmt.Fprintln(errw, "ironykeys:", err)
+		fmt.Fprintln(errw, "oppacrypt-cli:", err)
 		return exitError
 	}
 	defer clear(pw)
 
 	r, err := volume.Verify(vault, pw, *pim)
 	if err != nil {
-		fmt.Fprintln(errw, "ironykeys:", err)
+		fmt.Fprintln(errw, "oppacrypt-cli:", err)
 		return exitError
 	}
 	defer r.Wipe()
@@ -466,7 +466,7 @@ func cmdHeaderRestore(args []string, out, errw io.Writer) int {
 		return exitOK
 	}
 	if err := volume.RepairHeader(vault, targetOff, r.Usable(), pw, *pim); err != nil {
-		fmt.Fprintln(errw, "ironykeys:", err)
+		fmt.Fprintln(errw, "oppacrypt-cli:", err)
 		return exitError
 	}
 	fmt.Fprintf(out, "Restored %s of %s. Both headers verified.\n", which, vault)
@@ -479,13 +479,13 @@ func noHeader(r *volume.Result, errw io.Writer) int {
 	noMatch := func(err error) bool { return err == nil || errors.Is(err, header.ErrNoMatch) }
 	switch {
 	case errors.Is(pe, volume.ErrProfile) || errors.Is(be, volume.ErrProfile):
-		fmt.Fprintln(errw, "ironykeys: the password is right but this volume is outside the supported profile; open it with VeraCrypt.")
+		fmt.Fprintln(errw, "oppacrypt-cli: the password is right but this volume is outside the supported profile; open it with VeraCrypt.")
 		return exitProfile
 	case noMatch(pe) && noMatch(be):
-		fmt.Fprintln(errw, "ironykeys: wrong password or PIM, or not a VeraCrypt volume of the supported profile.")
+		fmt.Fprintln(errw, "oppacrypt-cli: wrong password or PIM, or not a VeraCrypt volume of the supported profile.")
 		return exitNoMatch
 	}
-	fmt.Fprintln(errw, "ironykeys: both headers are damaged.")
+	fmt.Fprintln(errw, "oppacrypt-cli: both headers are damaged.")
 	return exitError
 }
 
@@ -502,7 +502,7 @@ func describe(err error) string {
 // itself (a cgroup file under /sys), and reading it would silently give a
 // "password" nobody chose.
 func checkPasswordFD(fd int) error {
-	hint := fmt.Sprintf("file descriptor %d was not passed to ironykeys (sudo closes descriptors above 2; with sudo use --password-fd 0 and feed the password on standard input)", fd)
+	hint := fmt.Sprintf("file descriptor %d was not passed to oppacrypt-cli (sudo closes descriptors above 2; with sudo use --password-fd 0 and feed the password on standard input)", fd)
 	var st syscall.Stat_t
 	if err := syscall.Fstat(fd, &st); err != nil {
 		return errors.New(hint)

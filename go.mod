@@ -1,4 +1,4 @@
-module github.com/hexawulf/ironykeys
+module github.com/hexawulf/oppacrypt-cli
 
 go 1.26.8
 

@@ -1,8 +1,8 @@
 #!/bin/sh
-# install.sh - install the ironykeys binary from a GitHub release.
+# install.sh - install the oppacrypt-cli binary from a GitHub release.
 #
 # Author:        0xWulf (dev@0xwulf.dev)
-# Project:       https://github.com/hexawulf/ironykeys
+# Project:       https://github.com/hexawulf/oppacrypt-cli
 # Description:   Downloads the release binary for this CPU, verifies it against
 #                the release's SHA256SUMS (always) and its GitHub build
 #                attestation (opt-in), and installs it root-owned into
@@ -11,17 +11,17 @@
 # Date modified: 2026-12-07
 #
 # Usage:
-#   curl -fsSL https://raw.githubusercontent.com/hexawulf/ironykeys/main/install.sh | sh
-#   curl -fsSL https://raw.githubusercontent.com/hexawulf/ironykeys/main/install.sh | sh -s -- --dry-run
+#   curl -fsSL https://raw.githubusercontent.com/hexawulf/oppacrypt-cli/main/install.sh | sh
+#   curl -fsSL https://raw.githubusercontent.com/hexawulf/oppacrypt-cli/main/install.sh | sh -s -- --dry-run
 #
 # Options:
-#   --version X.Y.Z   install this release instead of the latest   (env IRONYKEYS_VERSION)
-#   --dir DIR         install into DIR, default /usr/local/bin      (env IRONYKEYS_INSTALL_DIR)
+#   --version X.Y.Z   install this release instead of the latest   (env OPPACRYPT_VERSION)
+#   --dir DIR         install into DIR, default /usr/local/bin      (env OPPACRYPT_INSTALL_DIR)
 #   --dry-run         show what would happen; download and install nothing
 #   -h, --help        show this help
 #
 # Environment:
-#   IRONYKEYS_VERIFY_ATTESTATION=1   also require `gh attestation verify` to pass
+#   OPPACRYPT_VERIFY_ATTESTATION=1   also require `gh attestation verify` to pass
 #   NO_COLOR=1                       plain output
 #
 # POSIX sh on purpose (dash, busybox ash, bash, zsh). Everything runs inside
@@ -29,7 +29,7 @@
 
 set -eu
 
-REPO="hexawulf/ironykeys"
+REPO="hexawulf/oppacrypt-cli"
 DEFAULT_BASE="https://github.com/${REPO}/releases"
 DEFAULT_DIR="/usr/local/bin"
 
@@ -58,18 +58,18 @@ die() {
 
 usage() {
 	cat <<EOF
-install.sh - install ironykeys from a GitHub release
+install.sh - install oppacrypt-cli from a GitHub release
 
 Usage: curl -fsSL https://raw.githubusercontent.com/${REPO}/main/install.sh | sh -s -- [options]
 
 Options:
-  --version X.Y.Z   install this release instead of the latest   (env IRONYKEYS_VERSION)
-  --dir DIR         install into DIR, default ${DEFAULT_DIR}      (env IRONYKEYS_INSTALL_DIR)
+  --version X.Y.Z   install this release instead of the latest   (env OPPACRYPT_VERSION)
+  --dir DIR         install into DIR, default ${DEFAULT_DIR}      (env OPPACRYPT_INSTALL_DIR)
   --dry-run         show what would happen; download and install nothing
   -h, --help        show this help
 
 Environment:
-  IRONYKEYS_VERIFY_ATTESTATION=1   also require 'gh attestation verify' to pass
+  OPPACRYPT_VERIFY_ATTESTATION=1   also require 'gh attestation verify' to pass
   NO_COLOR=1                       plain output
 
 The binary is installed root-owned. If you are not root, the final copy
@@ -82,11 +82,11 @@ EOF
 have() { command -v "$1" >/dev/null 2>&1; }
 
 # fetch URL DEST: download with curl, else wget. HTTPS only, unless a test or
-# mirror set IRONYKEYS_BASE_URL (then file:// is allowed too, for offline tests).
+# mirror set OPPACRYPT_BASE_URL (then file:// is allowed too, for offline tests).
 fetch() {
 	if have curl; then
 		proto="=https"
-		[ -n "${IRONYKEYS_BASE_URL:-}" ] && proto="=https,file"
+		[ -n "${OPPACRYPT_BASE_URL:-}" ] && proto="=https,file"
 		curl -fsSL --proto "$proto" --tlsv1.2 --retry 3 -o "$2" "$1"
 	elif have wget; then
 		case "$1" in
@@ -122,10 +122,10 @@ sha256_of() {
 	fi
 }
 
-# detect_arch: IronyKeys needs the Linux kernel's dm-crypt, so Linux only.
+# detect_arch: oppacrypt-cli needs the Linux kernel's dm-crypt, so Linux only.
 detect_arch() {
 	os="$(uname -s)"
-	[ "$os" = Linux ] || die "IronyKeys runs on Linux only (it uses the kernel's dm-crypt); this is $os. To open a vault elsewhere, use VeraCrypt."
+	[ "$os" = Linux ] || die "oppacrypt-cli runs on Linux only (it uses the kernel's dm-crypt); this is $os. To open a vault elsewhere, use VeraCrypt."
 	arch="$(uname -m)"
 	case "$arch" in
 	x86_64 | amd64) printf 'amd64' ;;
@@ -159,8 +159,8 @@ check_runtime_tools() {
 }
 
 main() {
-	version="${IRONYKEYS_VERSION:-}"
-	dir="${IRONYKEYS_INSTALL_DIR:-}"
+	version="${OPPACRYPT_VERSION:-}"
+	dir="${OPPACRYPT_INSTALL_DIR:-}"
 	dry_run=0
 	while [ $# -gt 0 ]; do
 		case "$1" in
@@ -195,10 +195,10 @@ main() {
 	done
 
 	arch="$(detect_arch)"
-	base="${IRONYKEYS_BASE_URL:-$DEFAULT_BASE/download}"
+	base="${OPPACRYPT_BASE_URL:-$DEFAULT_BASE/download}"
 
 	if [ -z "$version" ]; then
-		[ -z "${IRONYKEYS_BASE_URL:-}" ] || die "IRONYKEYS_BASE_URL needs --version"
+		[ -z "${OPPACRYPT_BASE_URL:-}" ] || die "OPPACRYPT_BASE_URL needs --version"
 		info "Resolving the latest release"
 		version="$(latest_version)"
 	fi
@@ -216,7 +216,7 @@ main() {
 	dir="${dir%/}"
 	[ -n "$dir" ] || die "--dir / is not allowed"
 
-	asset="ironykeys-linux-${arch}"
+	asset="oppacrypt-cli-linux-${arch}"
 	url="${base}/v${version}/${asset}"
 	sums_url="${base}/v${version}/SHA256SUMS"
 
@@ -229,15 +229,15 @@ main() {
 		sudo="sudo"
 	fi
 
-	info "IronyKeys v${version} for linux-${arch}"
+	info "oppacrypt-cli v${version} for linux-${arch}"
 	info "Binary:      ${url}"
-	info "Install to:  ${dir}/ironykeys${sudo:+ (via sudo)}"
+	info "Install to:  ${dir}/oppacrypt-cli${sudo:+ (via sudo)}"
 	if [ "$dry_run" = 1 ]; then
 		ok "Dry run: nothing downloaded or installed"
 		exit 0
 	fi
 
-	tmp="$(mktemp -d 2>/dev/null || mktemp -d -t ironykeys)"
+	tmp="$(mktemp -d 2>/dev/null || mktemp -d -t oppacrypt)"
 	trap 'rm -rf "$tmp"' EXIT INT TERM HUP
 
 	fetch "$url" "$tmp/$asset" || die "download failed: $url"
@@ -249,8 +249,8 @@ main() {
 	[ "$got" = "$want" ] || die "checksum mismatch for ${asset} (got ${got}, want ${want})"
 	ok "SHA-256 verified"
 
-	if [ "${IRONYKEYS_VERIFY_ATTESTATION:-0}" = 1 ]; then
-		have gh || die "IRONYKEYS_VERIFY_ATTESTATION=1 needs the GitHub CLI (gh)"
+	if [ "${OPPACRYPT_VERIFY_ATTESTATION:-0}" = 1 ]; then
+		have gh || die "OPPACRYPT_VERIFY_ATTESTATION=1 needs the GitHub CLI (gh)"
 		gh attestation verify "$tmp/$asset" --repo "$REPO" >/dev/null ||
 			die "GitHub build attestation did not verify"
 		ok "Build attestation verified"
@@ -258,27 +258,27 @@ main() {
 
 	chmod 0755 "$tmp/$asset"
 	reported="$("$tmp/$asset" version 2>/dev/null | head -n 1 || true)"
-	[ "$reported" = "ironykeys ${version}" ] ||
-		die "the downloaded binary reports '${reported}', expected 'ironykeys ${version}'"
+	[ "$reported" = "oppacrypt-cli ${version}" ] ||
+		die "the downloaded binary reports '${reported}', expected 'oppacrypt-cli ${version}'"
 
 	old=""
-	if [ -x "$dir/ironykeys" ]; then
-		old="$("$dir/ironykeys" version 2>/dev/null | head -n 1 | awk '{print $2}' || true)"
+	if [ -x "$dir/oppacrypt-cli" ]; then
+		old="$("$dir/oppacrypt-cli" version 2>/dev/null | head -n 1 | awk '{print $2}' || true)"
 	fi
 
 	[ -z "$sudo" ] || info "Installing into ${dir} needs root: running sudo"
 	$sudo mkdir -p "$dir" || die "cannot create ${dir}"
-	# Same-directory temp file + rename: a running ironykeys is never half-replaced.
-	$sudo install -m 0755 "$tmp/$asset" "$dir/.ironykeys.tmp.$$" || die "cannot write to ${dir}"
-	$sudo mv -f "$dir/.ironykeys.tmp.$$" "$dir/ironykeys" || {
-		$sudo rm -f "$dir/.ironykeys.tmp.$$"
-		die "cannot replace ${dir}/ironykeys"
+	# Same-directory temp file + rename: a running oppacrypt-cli is never half-replaced.
+	$sudo install -m 0755 "$tmp/$asset" "$dir/.oppacrypt-cli.tmp.$$" || die "cannot write to ${dir}"
+	$sudo mv -f "$dir/.oppacrypt-cli.tmp.$$" "$dir/oppacrypt-cli" || {
+		$sudo rm -f "$dir/.oppacrypt-cli.tmp.$$"
+		die "cannot replace ${dir}/oppacrypt-cli"
 	}
 
 	if [ -n "$old" ] && [ "$old" != "$version" ]; then
-		ok "Upgraded ironykeys ${old} -> ${version}: ${dir}/ironykeys"
+		ok "Upgraded oppacrypt-cli ${old} -> ${version}: ${dir}/oppacrypt-cli"
 	else
-		ok "Installed ironykeys ${version}: ${dir}/ironykeys"
+		ok "Installed oppacrypt-cli ${version}: ${dir}/oppacrypt-cli"
 	fi
 
 	# A binary that root runs must not be replaceable by an unprivileged user.
@@ -296,16 +296,16 @@ main() {
 	esac
 	case "$dir" in
 	/usr/local/sbin | /usr/local/bin | /usr/sbin | /usr/bin | /sbin | /bin) ;;
-	*) warn "sudo's secure_path may not include ${dir}; run it as: sudo ${dir}/ironykeys" ;;
+	*) warn "sudo's secure_path may not include ${dir}; run it as: sudo ${dir}/oppacrypt-cli" ;;
 	esac
 	check_runtime_tools
 
 	rm_prefix="sudo "
 	[ "$(id -u)" != 0 ] && [ -w "$dir" ] && rm_prefix=""
 	say ""
-	say "Try it:       ironykeys version"
+	say "Try it:       oppacrypt-cli version"
 	say "Quick start:  https://github.com/${REPO}#-quick-start"
-	say "Uninstall:    ${rm_prefix}rm ${dir}/ironykeys"
+	say "Uninstall:    ${rm_prefix}rm ${dir}/oppacrypt-cli"
 }
 
 main "$@"

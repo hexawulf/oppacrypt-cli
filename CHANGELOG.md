@@ -1,13 +1,34 @@
 # Changelog
 
-All notable changes to IronyKeys are documented here. The format is
-[Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and IronyKeys
-follows [Semantic Versioning](https://semver.org/).
+All notable changes to oppacrypt-cli are documented here. The format is
+[Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and oppacrypt-cli
+follows [Semantic Versioning](https://semver.org/). Up to v0.4.0 the tool was
+called IronyKeys; the entries below 0.5.0 keep the names of their time.
 
 The release workflow parses the `## [X.Y.Z] - <date>` section of the tagged
 version as the GitHub release notes.
 
 ## [Unreleased]
+
+## [0.5.0] - 2026-12-20
+
+**IronyKeys is now oppacrypt-cli.** The vault format, the options and the exit
+codes are unchanged, and existing vaults open as before. Close open vaults with
+`ironykeys` before you switch: see "Coming from IronyKeys" in `docs/GUIDE.md`.
+
+### Changed
+- **Breaking:** the command is `oppacrypt-cli` (was `ironykeys`), also in the
+  first line of `version` and in every message.
+- **Breaking:** the default mountpoint is `~/Oppacrypt/<name>` (was
+  `~/IronyKeys/<name>`), the mapping `/dev/mapper/oppacrypt-<name>`, and the
+  state directory `/run/oppacrypt/`.
+- **Breaking:** release assets are named `oppacrypt-cli-linux-<arch>`, and the
+  installer variables start with `OPPACRYPT_` (was `IRONYKEYS_`). `install.sh`
+  installs v0.5.0 and later.
+- New vaults get the filesystem label `OPPACRYPT` (exFAT) or `Oppacrypt`
+  (ext4). Existing vaults keep theirs.
+- Repository and Go module: `github.com/hexawulf/oppacrypt-cli`. GitHub
+  redirects the old address.
 
 ### Fixed
 - `install.sh`: when `/usr/local/bin` itself is writable by the user (as on

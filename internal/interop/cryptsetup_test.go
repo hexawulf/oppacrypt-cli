@@ -10,7 +10,7 @@ import (
 	"path/filepath"
 	"testing"
 
-	"github.com/hexawulf/ironykeys/internal/volume"
+	"github.com/hexawulf/oppacrypt-cli/internal/volume"
 )
 
 // TestCryptsetupOnly is the CI-runnable subset of the interop matrix: it needs
@@ -48,7 +48,7 @@ func TestCryptsetupOnly(t *testing.T) {
 			writeAt(t, dev, 0, a)
 			csClose(t)
 
-			// IronyKeys verifies both headers, and cryptsetup reads the same
+			// oppacrypt-cli verifies both headers, and cryptsetup reads the same
 			// bytes back through its own mapping.
 			r, err := volume.Verify(vault, []byte(pass), pim)
 			if err != nil || r.Primary.Err != nil || r.Backup.Err != nil {

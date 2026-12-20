@@ -18,15 +18,15 @@ import (
 	"strings"
 	"time"
 
-	"github.com/hexawulf/ironykeys/internal/header"
-	"github.com/hexawulf/ironykeys/internal/volume"
+	"github.com/hexawulf/oppacrypt-cli/internal/header"
+	"github.com/hexawulf/oppacrypt-cli/internal/volume"
 )
 
 // StateDir holds one JSON file per open vault. /run is cleared on reboot,
 // like the mappings themselves. It holds no secrets.
-var StateDir = "/run/ironykeys"
+var StateDir = "/run/oppacrypt"
 
-const mappingPrefix = "ironykeys-"
+const mappingPrefix = "oppacrypt-"
 
 var (
 	// ErrBusy means the vault, its name or its mountpoint is in use.
@@ -308,9 +308,9 @@ func Format(vault string, h *header.Header, l volume.Layout, fs string, own Owne
 	}
 	dev := "/dev/mapper/" + mapping
 	if fs == "exfat" {
-		_, err = tool(nil, "mkfs.exfat", "-L", "IRONYKEYS", dev)
+		_, err = tool(nil, "mkfs.exfat", "-L", "OPPACRYPT", dev)
 	} else {
-		_, err = tool(nil, "mkfs.ext4", "-q", "-m", "0", "-L", "IronyKeys",
+		_, err = tool(nil, "mkfs.ext4", "-q", "-m", "0", "-L", "Oppacrypt",
 			"-E", fmt.Sprintf("root_owner=%d:%d,root_perms=700", own.UID, own.GID), dev)
 	}
 	if derr := detach(mapping, loop); err == nil {
@@ -323,7 +323,7 @@ func Format(vault string, h *header.Header, l volume.Layout, fs string, own Owne
 type OpenOptions struct {
 	Vault      string
 	Name       string // "" derives it from the file name
-	Mountpoint string // "" means <home>/IronyKeys/<name>
+	Mountpoint string // "" means <home>/Oppacrypt/<name>
 	ReadOnly   bool
 	Header     *header.Header
 	Layout     volume.Layout
@@ -355,7 +355,7 @@ func Open(o OpenOptions) (st *State, err error) {
 
 	mp := o.Mountpoint
 	if mp == "" {
-		mp = filepath.Join(o.Owner.Home, "IronyKeys", name)
+		mp = filepath.Join(o.Owner.Home, "Oppacrypt", name)
 	}
 	if mp, err = filepath.Abs(mp); err != nil {
 		return nil, err

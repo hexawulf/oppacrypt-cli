@@ -1,5 +1,5 @@
 # build output
-/ironykeys
+/oppacrypt-cli
 /dist/
 # never commit real vaults; only the published test fixtures in testdata/
 *.vc

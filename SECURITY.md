@@ -11,15 +11,15 @@
 
 ## Reporting a Vulnerability
 
-IronyKeys handles encryption keys, volume headers, and privileged Linux block-device operations (`dm-crypt`, `losetup`, `mount`). Please do **not** open public GitHub issues for security vulnerabilities.
+oppacrypt-cli handles encryption keys, volume headers, and privileged Linux block-device operations (`dm-crypt`, `losetup`, `mount`). Please do **not** open public GitHub issues for security vulnerabilities.
 
 Instead, report vulnerabilities privately via GitHub Security Advisories (**Security → Advisories → Report a vulnerability**, [private vulnerability reporting](https://docs.github.com/en/code-security/security-advisories/guidance-on-reporting-and-writing/privately-reporting-a-security-vulnerability)) or email `dev@0xwulf.dev` with:
 
 - A description of the vulnerability and its impact
 - Reproduction steps or a minimal proof of concept
-- Affected IronyKeys version (`ironykeys version`), OS, and Go version
+- Affected oppacrypt-cli version (`oppacrypt-cli version`), OS, and Go version
 
-Issues in the installer (`install.sh`) are in scope too: it verifies every download against the release's `SHA256SUMS` before anything is written, and can also require the GitHub build attestation (`IRONYKEYS_VERIFY_ATTESTATION=1`).
+Issues in the installer (`install.sh`) are in scope too: it verifies every download against the release's `SHA256SUMS` before anything is written, and can also require the GitHub build attestation (`OPPACRYPT_VERIFY_ATTESTATION=1`).
 
 You can expect an initial acknowledgement within 72 hours.
 
