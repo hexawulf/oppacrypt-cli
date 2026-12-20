@@ -118,4 +118,4 @@ No independent human has audited this code. Keep a second copy of anything you c
 
 MIT licence. oppacrypt-cli is independent: it is not affiliated with VeraCrypt or IDRIX, and it contains no VeraCrypt or TrueCrypt code.
 
-**oppacrypt-cli `0.5.0`** · Erling Wulf Weinreich (0xWulf) · dev@0xwulf.dev · [releases](https://github.com/hexawulf/oppacrypt-cli/releases)
+**oppacrypt-cli `0.6.0`** · Erling Wulf Weinreich (0xWulf) · dev@0xwulf.dev · [releases](https://github.com/hexawulf/oppacrypt-cli/releases)

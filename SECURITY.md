@@ -4,6 +4,8 @@
 
 | Version | Supported          |
 | ------- | ------------------ |
+| 0.6.x   | :white_check_mark: |
+| 0.5.x   | :white_check_mark: |
 | 0.4.x   | :white_check_mark: |
 | 0.3.x   | :white_check_mark: |
 | 0.2.x   | :white_check_mark: |
@@ -28,3 +30,16 @@ The latest published audit is [docs/security/SECURITY_AUDIT_2026-12-04.md](docs/
 ## Security Model & Known Limits
 
 See [the guide — Security model and limits](docs/GUIDE.md#%EF%B8%8F-security-model-and-limits) and [SPEC.md](SPEC.md) for the documented threat model, cryptographic profile (`AES-256-XTS`, `PBKDF2-HMAC-SHA512`), and non-goals (e.g., XTS provides confidentiality without integrity/tamper detection).
+
+### Desktop `pkexec` Threat Model (v0.6.0+)
+
+When invoked through polkit (`pkexec`, detected via `PKEXEC_UID` with `euid == 0`), oppacrypt-cli treats the caller as an unprivileged desktop user and enforces a strict privilege boundary so root never lends filesystem rights to the caller:
+
+- **Caller identity**: refuses if both `SUDO_UID` and `PKEXEC_UID` are set, or if either value is malformed or unresolvable.
+- **Subcommand allowlist**: only `open`, `close`, and `create` may run under `pkexec`; all other subcommands are refused.
+- **Path and mountpoint confinement**: vault paths must be absolute; custom mountpoints are refused (`open` always uses `~/Oppacrypt/<name>`).
+- **Caller filesystem credentials**: vault files, parent directories for `create`, and `~/Oppacrypt/<name>` are opened/created on a dedicated locked OS thread with the caller's `fsuid`, `fsgid`, and supplementary groups (`SYS_SETGROUPS` + `SYS_SETFSGID` + `SYS_SETFSUID`); the OS thread is terminated on return so credentials cannot bleed across goroutines. Symlinks are rejected (`RESOLVE_NO_SYMLINKS` for `create` parents, `O_NOFOLLOW` for vault files and mountpoint directories below `$HOME`).
+- **Descriptor-bound attach and mount**: the already-checked vault file descriptor is attached directly via `LOOP_SET_FD` ioctl (no second lookup by path), and `mount(2)` targets the checked mountpoint descriptor via `/proc/self/fd/<fd>` with pre- and post-mount `readlink` verification.
+- **Scoped `close`**: `close` under `pkexec` requires a matching recorded `uid` in `/run/oppacrypt/<name>.json` (legacy v0.5.0 records without `uid` are refused with a `sudo` instruction) and checks `/proc/self/mountinfo` device `major:minor` before unmounting so an unrelated mount at the same path is never unmounted.
+- **Polkit defaults**: `open` and `create` require `auth_admin` every time; `close` allows `yes` only for an active local session (`auth_admin` otherwise).
+- **What polkit does not prevent**: any process running as the same desktop user can read files inside a mounted vault while it is open.

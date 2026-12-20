@@ -24,7 +24,7 @@ import (
 	"github.com/hexawulf/oppacrypt-cli/internal/volume"
 )
 
-var version = "0.5.0"
+var version = "0.6.0"
 
 //go:embed dev.0xwulf.oppacrypt.policy
 var embeddedPolkitPolicy []byte
