@@ -157,3 +157,122 @@ func TestStateUIDCompatibilityAndPkexecMissingUID(t *testing.T) {
 		t.Fatalf("Find(withuid) = %+v, %v", found, err)
 	}
 }
+
+func TestRootlessPkexecFSHelpers(t *testing.T) {
+	own := Owner{UID: os.Getuid(), GID: os.Getgid(), Home: t.TempDir(), Mode: CallerPkexec}
+
+	// InvokingUser works rootless.
+	if _, err := InvokingUser(); err != nil {
+		t.Errorf("InvokingUser: %v", err)
+	}
+
+	// OpenVaultForCaller: relative path, symlink, dir, and valid regular file.
+	if _, _, err := OpenVaultForCaller("relative.vc", true, own); err == nil {
+		t.Error("OpenVaultForCaller accepted relative path")
+	}
+	dir := t.TempDir()
+	reg := filepath.Join(dir, "ok.vc")
+	if err := os.WriteFile(reg, make([]byte, 4<<20), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	f, canon, err := OpenVaultForCaller(reg, true, own)
+	if err != nil {
+		t.Fatalf("OpenVaultForCaller valid: %v", err)
+	}
+	_ = f.Close()
+	if canon == "" {
+		t.Error("expected canonical path")
+	}
+	sym := filepath.Join(dir, "sym.vc")
+	if err := os.Symlink(reg, sym); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := OpenVaultForCaller(sym, true, own); err == nil {
+		t.Error("OpenVaultForCaller accepted symlink")
+	}
+	if _, _, err := OpenVaultForCaller(dir, true, own); err == nil {
+		t.Error("OpenVaultForCaller accepted directory")
+	}
+
+	// CheckCreateForCaller & CreateVaultForCaller: valid, existing, symlinked parent, relative.
+	if _, err := CheckCreateForCaller("rel.vc", 4<<20, own); err == nil {
+		t.Error("CheckCreateForCaller accepted relative path")
+	}
+	if _, err := CheckCreateForCaller(reg, 4<<20, own); err == nil {
+		t.Error("CheckCreateForCaller accepted existing file")
+	}
+	linkDir := filepath.Join(dir, "linkdir")
+	if err := os.Symlink(dir, linkDir); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := CheckCreateForCaller(filepath.Join(linkDir, "new.vc"), 4<<20, own); err == nil {
+		t.Error("CheckCreateForCaller accepted symlinked parent")
+	}
+	target := filepath.Join(dir, "created.vc")
+	if _, err := CheckCreateForCaller(target, 4<<20, own); err != nil {
+		t.Fatalf("CheckCreateForCaller valid: %v", err)
+	}
+	cf, _, removeFn, closeParent, err := CreateVaultForCaller(target, 4<<20, own)
+	if err != nil {
+		t.Fatalf("CreateVaultForCaller: %v", err)
+	}
+	_ = cf.Close()
+	removeFn()
+	closeParent()
+	if _, err := os.Stat(target); !os.IsNotExist(err) {
+		t.Errorf("removeFn did not remove created file: %v", err)
+	}
+
+	// prepareMountpointStrict rootless: creates ~/Oppacrypt/<name>, rejects non-empty & symlink.
+	var undo []func()
+	mpFD, mpPath, created, err := prepareMountpointStrict("myvault", own, &undo)
+	if err != nil {
+		t.Fatalf("prepareMountpointStrict: %v", err)
+	}
+	_ = closeFD(mpFD)
+	if !created || !strings.HasSuffix(mpPath, "/Oppacrypt/myvault") {
+		t.Errorf("unexpected mp: created=%v path=%q", created, mpPath)
+	}
+	// Non-empty directory must be rejected.
+	if err := os.WriteFile(filepath.Join(mpPath, "file"), []byte("x"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if fd2, _, _, err := prepareMountpointStrict("myvault", own, &undo); err == nil {
+		_ = closeFD(fd2)
+		t.Error("prepareMountpointStrict accepted non-empty mountpoint")
+	}
+	// Symlinked leaf must be rejected.
+	symLeaf := filepath.Join(own.Home, "Oppacrypt", "symleaf")
+	if err := os.Symlink(dir, symLeaf); err != nil {
+		t.Fatal(err)
+	}
+	if fd3, _, _, err := prepareMountpointStrict("symleaf", own, &undo); err == nil {
+		_ = closeFD(fd3)
+		t.Error("prepareMountpointStrict accepted symlinked leaf")
+	}
+
+	// Auxiliary helpers: buildDMTable, LoopFor, mounted, mountSourceMatches, Live.
+	tbl := buildDMTable(7680, make([]byte, 64), "/dev/loop0")
+	if !strings.Contains(string(tbl), "aes-xts-plain64") {
+		t.Errorf("unexpected dm table: %q", string(tbl))
+	}
+	if loop, err := LoopFor(reg); err != nil || loop != "" {
+		t.Errorf("LoopFor closed = %q, %v", loop, err)
+	}
+	if mounted(dir) {
+		t.Error("temp dir reported as mounted")
+	}
+	if isM, _, err := mountSourceMatches(dir, "/dev/null"); err != nil || isM {
+		t.Errorf("mountSourceMatches temp dir = %v, %v", isM, err)
+	}
+	st := &State{Mapping: "oppacrypt-definitely-nonexistent-mapping"}
+	if st.Live() {
+		t.Error("nonexistent mapping reported live")
+	}
+	oldStateDir := StateDir
+	StateDir = t.TempDir()
+	defer func() { StateDir = oldStateDir }()
+	if _, err := Close("missing"); err == nil {
+		t.Error("Close(missing) succeeded")
+	}
+}
