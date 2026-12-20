@@ -48,7 +48,7 @@ Nothing is written before step 6, so a failed check leaves your system as it was
 Pass options after `sh -s --`:
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/hexawulf/oppacrypt-cli/main/install.sh | sh -s -- --version 0.5.0 --dry-run
+curl -fsSL https://raw.githubusercontent.com/hexawulf/oppacrypt-cli/main/install.sh | sh -s -- --version 0.6.0 --dry-run
 ```
 
 | Option | Environment | Default | Does |
