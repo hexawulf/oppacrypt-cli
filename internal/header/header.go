@@ -1,5 +1,5 @@
 // Package header reads and writes the 512-byte VeraCrypt volume header for
-// the one profile IronyKeys supports: AES-256-XTS, normal volume.
+// the one profile oppacrypt-cli supports: AES-256-XTS, normal volume.
 // See SPEC.md section 3.2 for the field table.
 package header
 
@@ -22,7 +22,7 @@ const (
 
 	// FormatVersion is the header format version VeraCrypt 1.26 writes.
 	FormatVersion = 5
-	// MinProgramVersion is the minimum VeraCrypt version field IronyKeys writes.
+	// MinProgramVersion is the minimum VeraCrypt version field oppacrypt-cli writes.
 	MinProgramVersion = 0x010B
 
 	magic = "VERA"

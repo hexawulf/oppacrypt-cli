@@ -51,25 +51,25 @@ jobs:
         run: |
           set -euo pipefail
           tag="${GITHUB_REF_NAME#v}"
-          ver="$(sed -n 's/^var version = "\([^"]*\)"/\1/p' cmd/ironykeys/main.go)"
+          ver="$(sed -n 's/^var version = "\([^"]*\)"/\1/p' cmd/oppacrypt-cli/main.go)"
           makever="$(make -s print-version)"
-          [ "$tag" = "$ver" ] || { echo "tag ${GITHUB_REF_NAME} != cmd/ironykeys version $ver"; exit 1; }
+          [ "$tag" = "$ver" ] || { echo "tag ${GITHUB_REF_NAME} != cmd/oppacrypt-cli version $ver"; exit 1; }
           [ "$tag" = "$makever" ] || { echo "tag ${GITHUB_REF_NAME} != Makefile VERSION $makever"; exit 1; }
       - name: Build dist (CGO_ENABLED=0, -trimpath)
         run: make dist
       - name: The built binary reports the tag version
         run: |
-          out="$(dist/ironykeys-linux-amd64 version | head -n 1)"
-          [ "$out" = "ironykeys ${GITHUB_REF_NAME#v}" ] || { echo "binary says '$out'"; exit 1; }
+          out="$(dist/oppacrypt-cli-linux-amd64 version | head -n 1)"
+          [ "$out" = "oppacrypt-cli ${GITHUB_REF_NAME#v}" ] || { echo "binary says '$out'"; exit 1; }
       - name: Reproducible build — build twice, compare sha256
         run: |
-          sha256sum dist/ironykeys-linux-* > /tmp/sums1
+          sha256sum dist/oppacrypt-cli-linux-* > /tmp/sums1
           rm -rf dist
           make dist
-          sha256sum dist/ironykeys-linux-* > /tmp/sums2
+          sha256sum dist/oppacrypt-cli-linux-* > /tmp/sums2
           diff /tmp/sums1 /tmp/sums2
       - name: E2E suite against the built linux/amd64 binary
-        run: IRONYKEYS_BIN="$PWD/dist/ironykeys-linux-amd64" go test -count=1 -run 'TestE2E' -v ./cmd/ironykeys
+        run: OPPACRYPT_BIN="$PWD/dist/oppacrypt-cli-linux-amd64" go test -count=1 -run 'TestE2E' -v ./cmd/oppacrypt-cli
 
   publish:
     name: Publish (SBOM, SHA256SUMS, attestation, GitHub release)
@@ -91,23 +91,23 @@ jobs:
         run: |
           set -euo pipefail
           tag="${GITHUB_REF_NAME#v}"
-          ver="$(sed -n 's/^var version = "\([^"]*\)"/\1/p' cmd/ironykeys/main.go)"
+          ver="$(sed -n 's/^var version = "\([^"]*\)"/\1/p' cmd/oppacrypt-cli/main.go)"
           [ "$tag" = "$ver" ] || { echo "tag ${GITHUB_REF_NAME} != version $ver"; exit 1; }
           make dist
       - name: Generate one CycloneDX SBOM per binary
         run: |
           mkdir -p release
-          go run github.com/anchore/syft/cmd/syft@v1.57.2 dist/ironykeys-linux-amd64 -o "cyclonedx-json=release/ironykeys-linux-amd64-sbom.cdx.json"
-          go run github.com/anchore/syft/cmd/syft@v1.57.2 dist/ironykeys-linux-arm64 -o "cyclonedx-json=release/ironykeys-linux-arm64-sbom.cdx.json"
+          go run github.com/anchore/syft/cmd/syft@v1.57.2 dist/oppacrypt-cli-linux-amd64 -o "cyclonedx-json=release/oppacrypt-cli-linux-amd64-sbom.cdx.json"
+          go run github.com/anchore/syft/cmd/syft@v1.57.2 dist/oppacrypt-cli-linux-arm64 -o "cyclonedx-json=release/oppacrypt-cli-linux-arm64-sbom.cdx.json"
       - name: SHA256SUMS over binaries and SBOMs
         run: |
-          cp dist/ironykeys-linux-amd64 dist/ironykeys-linux-arm64 release/
+          cp dist/oppacrypt-cli-linux-amd64 dist/oppacrypt-cli-linux-arm64 release/
           cd release
-          sha256sum ironykeys-linux-amd64 ironykeys-linux-arm64 ironykeys-linux-amd64-sbom.cdx.json ironykeys-linux-arm64-sbom.cdx.json > SHA256SUMS
+          sha256sum oppacrypt-cli-linux-amd64 oppacrypt-cli-linux-arm64 oppacrypt-cli-linux-amd64-sbom.cdx.json oppacrypt-cli-linux-arm64-sbom.cdx.json > SHA256SUMS
       - name: Attest binaries and SBOMs (build provenance)
         uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
         with:
-          subject-path: release/ironykeys-linux-*
+          subject-path: release/oppacrypt-cli-linux-*
       - name: Release notes = the matching CHANGELOG section
         run: |
           version="${GITHUB_REF_NAME#v}"
@@ -121,8 +121,8 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          gh release create "${GITHUB_REF_NAME}" release/ironykeys-linux-* release/SHA256SUMS \
-            --verify-tag --title "IronyKeys ${GITHUB_REF_NAME}" --notes-file release/release-notes.md
+          gh release create "${GITHUB_REF_NAME}" release/oppacrypt-cli-linux-* release/SHA256SUMS \
+            --verify-tag --title "oppacrypt-cli ${GITHUB_REF_NAME}" --notes-file release/release-notes.md
 
   verify-install:
     name: Install the published release with install.sh (curl | sh path)
@@ -137,11 +137,11 @@ jobs:
         with:
           persist-credentials: false
       - name: install.sh resolves this tag as the latest release
-        run: sh install.sh --dry-run | grep -F "IronyKeys ${GITHUB_REF_NAME} for linux-amd64"
+        run: sh install.sh --dry-run | grep -F "oppacrypt-cli ${GITHUB_REF_NAME} for linux-amd64"
       - name: Install with SHA-256 and attestation checks into /usr/local/bin
         env:
           GH_TOKEN: ${{ github.token }}
-          IRONYKEYS_VERIFY_ATTESTATION: "1"
+          OPPACRYPT_VERIFY_ATTESTATION: "1"
         run: sh install.sh --version "${GITHUB_REF_NAME}"
       - name: The installed binary has the right owner and mode and reports the tag version
         run: |
@@ -149,6 +149,6 @@ jobs:
           # install.sh uses sudo only when the runner cannot write the dir itself.
           owner=root
           if [ -w /usr/local/bin ]; then owner="$(id -un)"; fi
-          stat -c '%U %a' /usr/local/bin/ironykeys
-          [ "$(stat -c '%U %a' /usr/local/bin/ironykeys)" = "${owner} 755" ]
-          [ "$(ironykeys version | head -n 1)" = "ironykeys ${GITHUB_REF_NAME#v}" ]
+          stat -c '%U %a' /usr/local/bin/oppacrypt-cli
+          [ "$(stat -c '%U %a' /usr/local/bin/oppacrypt-cli)" = "${owner} 755" ]
+          [ "$(oppacrypt-cli version | head -n 1)" = "oppacrypt-cli ${GITHUB_REF_NAME#v}" ]

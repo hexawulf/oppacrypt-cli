@@ -2,14 +2,14 @@
 
 ## [LRN-20261116-001] sudo + Go: an fd above 2 is silently replaced
 
-- Context: `sudo ironykeys create v.vc --password-fd 3 3<<<secret`
+- Context: `sudo oppacrypt-cli create v.vc --password-fd 3 3<<<secret`
 - What happened: the vault was created and opened fine, but with the
   password `max 100000`, not `secret`.
 - Cause: sudo (sudo-rs and classic sudo) closes every descriptor above 2.
   The Go runtime (1.25+) then opens the cgroup `cpu.max` file for its
   GOMAXPROCS logic and keeps it open, so it becomes fd 3. Reading "fd 3"
   succeeds and returns that file's contents.
-- Fix: `checkPasswordFD` in cmd/ironykeys/main.go accepts only a pipe, a
+- Fix: `checkPasswordFD` in cmd/oppacrypt-cli/main.go accepts only a pipe, a
   socket, or a regular file not under /sys or /proc. Under sudo use
   `--password-fd 0`.
 - General rule: a program that takes an fd number from the command line must

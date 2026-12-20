@@ -7,15 +7,15 @@ import (
 	"io"
 	"os"
 
-	"github.com/hexawulf/ironykeys/internal/session"
-	"github.com/hexawulf/ironykeys/internal/volume"
+	"github.com/hexawulf/oppacrypt-cli/internal/session"
+	"github.com/hexawulf/oppacrypt-cli/internal/volume"
 )
 
 func needRoot(what string, errw io.Writer) bool {
 	if os.Geteuid() == 0 {
 		return true
 	}
-	fmt.Fprintf(errw, "ironykeys: %s needs root; run it with sudo.\n", what)
+	fmt.Fprintf(errw, "oppacrypt-cli: %s needs root; run it with sudo.\n", what)
 	return false
 }
 
@@ -44,19 +44,19 @@ func cmdOpen(args []string, out, errw io.Writer) int {
 	}
 	own, err := session.InvokingUser()
 	if err != nil {
-		fmt.Fprintln(errw, "ironykeys:", err)
+		fmt.Fprintln(errw, "oppacrypt-cli:", err)
 		return exitError
 	}
 	pw, err := readPassword(*pwfd, false)
 	if err != nil {
-		fmt.Fprintln(errw, "ironykeys:", err)
+		fmt.Fprintln(errw, "oppacrypt-cli:", err)
 		return exitError
 	}
 	defer clear(pw)
 
 	r, err := volume.Open(vault, pw, *pim)
 	if err != nil {
-		fmt.Fprintln(errw, "ironykeys:", err)
+		fmt.Fprintln(errw, "oppacrypt-cli:", err)
 		return exitError
 	}
 	defer r.Wipe()
@@ -65,7 +65,7 @@ func cmdOpen(args []string, out, errw io.Writer) int {
 		return noHeader(r, errw)
 	}
 	if r.Primary.Err != nil {
-		fmt.Fprintln(errw, "ironykeys: warning: the primary header is damaged; opening with the backup header. Run 'ironykeys header-restore' after closing to repair it.")
+		fmt.Fprintln(errw, "oppacrypt-cli: warning: the primary header is damaged; opening with the backup header. Run 'oppacrypt-cli header-restore' after closing to repair it.")
 	}
 
 	st, err := session.Open(session.OpenOptions{
@@ -74,20 +74,20 @@ func cmdOpen(args []string, out, errw io.Writer) int {
 	})
 	switch {
 	case errors.Is(err, session.ErrBusy):
-		fmt.Fprintln(errw, "ironykeys:", err)
+		fmt.Fprintln(errw, "oppacrypt-cli:", err)
 		return exitBusy
 	case errors.Is(err, session.ErrNoFS):
-		fmt.Fprintln(errw, "ironykeys: the password is right but the vault holds no filesystem; nothing was mounted.")
+		fmt.Fprintln(errw, "oppacrypt-cli: the password is right but the vault holds no filesystem; nothing was mounted.")
 		return exitError
 	case err != nil:
-		fmt.Fprintln(errw, "ironykeys:", err)
+		fmt.Fprintln(errw, "oppacrypt-cli:", err)
 		return exitError
 	}
 	mode := "read-write"
 	if st.ReadOnly {
 		mode = "read-only"
 	}
-	fmt.Fprintf(out, "Opened %s at %s (%s, %s). Close it with: sudo ironykeys close %s\n",
+	fmt.Fprintf(out, "Opened %s at %s (%s, %s). Close it with: sudo oppacrypt-cli close %s\n",
 		st.Name, st.Mountpoint, st.FS, mode, st.Name)
 	return exitOK
 }
@@ -106,13 +106,13 @@ func cmdClose(args []string, out, errw io.Writer) int {
 	st, err := session.Close(pos[0])
 	switch {
 	case errors.Is(err, session.ErrNotOpen):
-		fmt.Fprintf(errw, "ironykeys: %s is not open.\n", pos[0])
+		fmt.Fprintf(errw, "oppacrypt-cli: %s is not open.\n", pos[0])
 		return exitError
 	case errors.Is(err, session.ErrBusy):
-		fmt.Fprintf(errw, "ironykeys: %s is in use and stays open: %v\n", st.Mountpoint, err)
+		fmt.Fprintf(errw, "oppacrypt-cli: %s is in use and stays open: %v\n", st.Mountpoint, err)
 		return exitBusy
 	case err != nil:
-		fmt.Fprintln(errw, "ironykeys:", err)
+		fmt.Fprintln(errw, "oppacrypt-cli:", err)
 		return exitError
 	}
 	fmt.Fprintf(out, "Closed %s (%s).\n", st.Name, st.Vault)
@@ -131,7 +131,7 @@ func cmdStatus(args []string, out, errw io.Writer) int {
 	if len(pos) == 0 {
 		all, err := session.List()
 		if err != nil {
-			fmt.Fprintln(errw, "ironykeys:", err)
+			fmt.Fprintln(errw, "oppacrypt-cli:", err)
 			return exitError
 		}
 		if len(all) == 0 {
@@ -144,11 +144,11 @@ func cmdStatus(args []string, out, errw io.Writer) int {
 		return exitOK
 	}
 
-	// A vault counts as open if IronyKeys recorded it, or if any loop
+	// A vault counts as open if oppacrypt-cli recorded it, or if any loop
 	// device is backed by the file (VeraCrypt or cryptsetup opened it).
 	st, ferr := session.Find(pos[0])
 	if ferr != nil && !errors.Is(ferr, session.ErrNotOpen) {
-		fmt.Fprintln(errw, "ironykeys:", ferr)
+		fmt.Fprintln(errw, "oppacrypt-cli:", ferr)
 		return exitError
 	}
 	loop, _ := session.LoopFor(pos[0])
@@ -163,7 +163,7 @@ func cmdStatus(args []string, out, errw io.Writer) int {
 	case st != nil:
 		printState(out, st)
 	case loop != "":
-		fmt.Fprintf(out, "%s is open, but not by IronyKeys (attached to %s).\n", pos[0], loop)
+		fmt.Fprintf(out, "%s is open, but not by oppacrypt-cli (attached to %s).\n", pos[0], loop)
 	default:
 		fmt.Fprintf(out, "%s is closed.\n", pos[0])
 	}

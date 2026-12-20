@@ -1,23 +1,22 @@
-# IronyKeys — Specification (v0.2)
+# oppacrypt-cli — Specification (v0.2)
 
 - Author: 0xWulf
 - Drafted: 2026-11-16
 - Status: IMPLEMENTED (v0.2)
 
-IronyKeys is a small command-line tool for Raspberry Pi and other Linux hosts
+oppacrypt-cli is a small command-line tool for Raspberry Pi and other Linux hosts
 that creates and opens a single fixed-size encrypted vault file. The vault uses
 the VeraCrypt volume format, so the official VeraCrypt and `cryptsetup` can
-open it too. Named for the irony of keeping your most private files — SSH
-keys, PGP keys, and recovery codes — on someone else's cloud.
+open it too. Up to v0.4.0 it was called IronyKeys.
 
 ## 1. Goals and non-goals
 
 ### Goals
 1. One vault = one file of a fixed size chosen at creation (default 256 MiB).
    The file never grows or shrinks and reveals nothing about how full it is.
-2. Byte-compatible with the VeraCrypt format: a vault made by IronyKeys opens
+2. Byte-compatible with the VeraCrypt format: a vault made by oppacrypt-cli opens
    in VeraCrypt (Linux, Windows, macOS) and in `cryptsetup --type tcrypt
-   --veracrypt`, and a matching VeraCrypt-made vault opens in IronyKeys.
+   --veracrypt`, and a matching VeraCrypt-made vault opens in oppacrypt-cli.
 3. No cryptographic primitives of our own. Key derivation and the header
    cipher come from Go's maintained libraries; bulk encryption is done by the
    Linux kernel (dm-crypt).
@@ -31,7 +30,7 @@ keys, PGP keys, and recovery codes — on someone else's cloud.
 - System / boot encryption, in-place encryption of existing partitions.
 - Ciphers other than AES; hashes other than SHA-512.
 - Legacy TrueCrypt volumes.
-- Windows or macOS builds of IronyKeys itself (use VeraCrypt there).
+- Windows or macOS builds of oppacrypt-cli itself (use VeraCrypt there).
 - A GUI or web interface.
 - A Docker image (deferred, see section 6).
 - Tamper detection inside the format. XTS keeps data secret but does not
@@ -39,7 +38,7 @@ keys, PGP keys, and recovery codes — on someone else's cloud.
 
 ## 2. Supported profile
 
-IronyKeys reads and writes exactly one profile of the VeraCrypt format:
+oppacrypt-cli reads and writes exactly one profile of the VeraCrypt format:
 
 | Property | Value |
 |---|---|
@@ -54,13 +53,13 @@ IronyKeys reads and writes exactly one profile of the VeraCrypt format:
 | Inner filesystem | exFAT (default) or ext4 |
 
 A volume outside this profile is rejected with a clear message
-("not an IronyKeys-profile volume; open it with VeraCrypt").
+("not an oppacrypt-cli-profile volume; open it with VeraCrypt").
 
 ## 3. On-disk format
 
 All multi-byte integers are big-endian. `S` is the file size in bytes.
 `S` must be a multiple of 512 and at least 1 MiB (enforced minimum for
-IronyKeys: 4 MiB).
+oppacrypt-cli: 4 MiB).
 
 ### 3.1 File layout
 
@@ -77,7 +76,7 @@ IronyKeys: 4 MiB).
 Bytes 0–63 are stored in the clear. Bytes 64–511 (448 bytes) are encrypted
 with AES-256-XTS under the header key, as one data unit with tweak 0.
 
-| Offset | Size | Field | Value written by IronyKeys |
+| Offset | Size | Field | Value written by oppacrypt-cli |
 |---|---|---|---|
 | 0 | 64 | Salt | random |
 | 64 | 4 | Magic | ASCII `VERA` |
@@ -104,7 +103,7 @@ and cross-checked with `cryptsetup tcryptDump`. One correction came out of it:
 the unused part of the key area (320–511) is zero, not random.
 
 Reference fixture: `testdata/ref-aes-sha512.vc` (4 MiB, no filesystem,
-password `ironykeys-test-vector`, default PIM). Data sector 0 holds the ASCII
+password `ironykeys-test-vector`, from the tool's former name, default PIM). Data sector 0 holds the ASCII
 pattern `IRONYKEYS-M0-PLAINTEXT-SECTOR-0!` repeated 16 times; sector 1 is
 zeros. SHA-256 `50187622573e5a8cefd618e551c270585a965e8ab4ad24de6e91559606dc27f9`.
 
@@ -134,26 +133,26 @@ independently with tweak 256) is:
 ## 4. Commands
 
 ```
-ironykeys create         <vault> [--size 256M] [--fs exfat|ext4|none] [--pim N] [--dry-run]
-ironykeys open           <vault> [<mountpoint>] [--read-only] [--name NAME] [--pim N]
-ironykeys close          <vault|name>
-ironykeys status         [<vault|name>] [--quiet]
-ironykeys verify         <vault> [--pim N]
-ironykeys passwd         <vault> [--pim N] [--new-pim N] [--dry-run]
-ironykeys header-restore <vault> [--pim N] [--dry-run]
-ironykeys info           <vault>
-ironykeys version
+oppacrypt-cli create         <vault> [--size 256M] [--fs exfat|ext4|none] [--pim N] [--dry-run]
+oppacrypt-cli open           <vault> [<mountpoint>] [--read-only] [--name NAME] [--pim N]
+oppacrypt-cli close          <vault|name>
+oppacrypt-cli status         [<vault|name>] [--quiet]
+oppacrypt-cli verify         <vault> [--pim N]
+oppacrypt-cli passwd         <vault> [--pim N] [--new-pim N] [--dry-run]
+oppacrypt-cli header-restore <vault> [--pim N] [--dry-run]
+oppacrypt-cli info           <vault>
+oppacrypt-cli version
 ```
 
 A vault's name defaults to its file name without the extension
-(`IronyKeys.vc` → `IronyKeys`); `--name` overrides it. The name is used for
-the mapping (`/dev/mapper/ironykeys-<name>`), the default mountpoint and
+(`MyKeys.vc` → `MyKeys`); `--name` overrides it. The name is used for
+the mapping (`/dev/mapper/oppacrypt-<name>`), the default mountpoint and
 `close`.
 
 | Command | What it does | Needs root |
 |---|---|---|
 | `create` | Writes a new vault: random-fills the whole file, writes primary and backup headers, then formats the inner filesystem. Refuses to overwrite an existing file. | Only for the format step (`--fs none` needs no root) |
-| `open` | Checks the password, attaches a loop device, creates the dm-crypt mapping `ironykeys-<name>`, mounts it. | Yes |
+| `open` | Checks the password, attaches a loop device, creates the dm-crypt mapping `oppacrypt-<name>`, mounts it. | Yes |
 | `close` | Unmounts, removes the mapping, detaches the loop device. | Yes |
 | `status` | Lists open vaults. With `--quiet` prints nothing and only sets the exit code, for use by backup scripts. | No |
 | `verify` | Checks the password against both headers and reports each one's state. Never mounts. | No |
@@ -165,8 +164,8 @@ the mapping (`/dev/mapper/ironykeys-<name>`), the default mountpoint and
 - Prompted on the terminal with echo off. `create` asks twice.
 - `--password-fd N` reads it from a file descriptor, for automation.
 - Under `sudo` only descriptor 0 survives (sudo closes the rest), so the
-  form there is `sudo ironykeys open <vault> --password-fd 0 <<<"$PW"`.
-  IronyKeys refuses a descriptor the caller did not pass. Without this
+  form there is `sudo oppacrypt-cli open <vault> --password-fd 0 <<<"$PW"`.
+  oppacrypt-cli refuses a descriptor the caller did not pass. Without this
   check the number is reused by a file the Go runtime opens for itself, and
   a vault would be created with a password nobody chose (found in M3).
 - There is no `--password` flag and no environment variable, so the password
@@ -189,12 +188,12 @@ warning. `status <vault>` without `--quiet` also exits 4 when the vault is
 open.
 
 ### 4.3 Mount defaults
-- Mountpoint: `/home/<user>/IronyKeys/<name>` unless given.
+- Mountpoint: `/home/<user>/Oppacrypt/<name>` unless given.
 - Options: `nodev,nosuid,noexec`; for exFAT also `uid`, `gid` of the invoking
   user and `umask=077`.
 - An existing mountpoint must be an empty directory with nothing mounted on
   it. A mountpoint that `open` created is removed again by `close`.
-- Runtime state in `/run/ironykeys/<name>.json` (loop device, mapping,
+- Runtime state in `/run/oppacrypt/<name>.json` (loop device, mapping,
   mountpoint; no secrets). It disappears on reboot, like the mapping.
 - "Open" is detected from the kernel: a vault is open if any loop device is
   backed by the file. This also catches a vault opened by VeraCrypt or
@@ -207,7 +206,7 @@ open.
 Language: Go, one module, static build (`CGO_ENABLED=0`).
 
 ```
-cmd/ironykeys/        command-line entry point
+cmd/oppacrypt-cli/    command-line entry point
 internal/header/      parse, build, encrypt, decrypt the 512-byte header
 internal/kdf/         PBKDF2-SHA512 with PIM handling
 internal/volume/      file layout, create, verify, backup-header fallback
@@ -229,7 +228,7 @@ copy survives in memory; this is stated in the guide (docs/GUIDE.md) rather than
 ## 6. Docker (deferred)
 
 Not part of v0.x. Decided 2026-11-16: the plain binary is the only supported
-way to run IronyKeys for now.
+way to run oppacrypt-cli for now.
 
 Notes kept for a later revisit:
 - `open`, `close` and formatting use the host kernel, so a container would
@@ -242,7 +241,7 @@ Notes kept for a later revisit:
 ### 7.1 Unit tests (no root, run in CI on arm64 and amd64)
 - Header build → encrypt → decrypt → parse round trip.
 - Known-answer test: a small reference vault created by official VeraCrypt
-  with a published throwaway password is committed as a fixture; IronyKeys
+  with a published throwaway password is committed as a fixture; oppacrypt-cli
   must parse it and recover the expected field values.
 - Wrong password, flipped bit in each CRC region, bad magic, truncated file.
 - PIM iteration arithmetic.
@@ -251,11 +250,11 @@ Notes kept for a later revisit:
 
 | Created by | Opened by | Check |
 |---|---|---|
-| IronyKeys | VeraCrypt 1.26.31 console | mounts, files readable |
-| IronyKeys | `cryptsetup open --type tcrypt --veracrypt` | mounts, files readable |
-| IronyKeys | `cryptsetup tcryptDump` | reported fields match section 3 |
-| VeraCrypt | IronyKeys | mounts, files readable |
-| IronyKeys | IronyKeys | write files, close, reopen, checksums match |
+| oppacrypt-cli | VeraCrypt 1.26.31 console | mounts, files readable |
+| oppacrypt-cli | `cryptsetup open --type tcrypt --veracrypt` | mounts, files readable |
+| oppacrypt-cli | `cryptsetup tcryptDump` | reported fields match section 3 |
+| VeraCrypt | oppacrypt-cli | mounts, files readable |
+| oppacrypt-cli | oppacrypt-cli | write files, close, reopen, checksums match |
 
 Each row runs for exFAT and ext4, with and without a PIM.
 
@@ -277,13 +276,13 @@ sudo ./interop.test -test.v
 ## 8. Backups and integrity
 
 - Backups copy the closed vault file. The backup script calls
-  `ironykeys status --quiet <vault>` first and skips the run on exit 4.
+  `oppacrypt-cli status --quiet <vault>` first and skips the run on exit 4.
 - Each snapshot gets a SHA-256 sidecar file, checked on restore. This covers
   the tamper detection that XTS does not provide.
 - A restore test means: download a snapshot to a second host, check the
-  SHA-256, run `ironykeys verify`, open it, compare a file listing.
+  SHA-256, run `oppacrypt-cli verify`, open it, compare a file listing.
 - Any existing key store and its backups stay in place until a
-  restore test of IronyKeys has passed on a second machine.
+  restore test of oppacrypt-cli has passed on a second machine.
 
 ## 9. Milestones
 
@@ -299,7 +298,8 @@ sudo ./interop.test -test.v
 
 ## 10. Open decisions
 
-1. Repository: `github.com/hexawulf/ironykeys`. Public or private is still open.
+1. Repository: `github.com/hexawulf/oppacrypt-cli`, public (renamed from
+   `ironykeys` on 2026-12-20).
 2. Licence: MIT (no VeraCrypt code is used).
 3. Decided 2026-11-16: exFAT is the default inner filesystem, for Windows
    and macOS compatibility; ext4 stays available with `--fs ext4`.

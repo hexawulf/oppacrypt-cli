@@ -8,7 +8,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/hexawulf/ironykeys/internal/volume"
+	"github.com/hexawulf/oppacrypt-cli/internal/volume"
 )
 
 func TestCheckPasswordFD(t *testing.T) {
