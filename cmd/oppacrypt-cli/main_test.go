@@ -272,3 +272,104 @@ func TestStatusJSON(t *testing.T) {
 		t.Errorf("vault[3] (dir) = %+v, want unreadable", res.Vaults[3])
 	}
 }
+
+func TestRootlessCLICommands(t *testing.T) {
+	oldStateDir := session.StateDir
+	session.StateDir = t.TempDir()
+	defer func() { session.StateDir = oldStateDir }()
+
+	var out, errb bytes.Buffer
+	if rc := run(nil, &out, &errb); rc != exitUsage {
+		t.Errorf("no args rc=%d", rc)
+	}
+	out.Reset()
+	errb.Reset()
+	if rc := run([]string{"version"}, &out, &errb); rc != exitOK || !strings.Contains(out.String(), version) {
+		t.Errorf("version rc=%d out=%q", rc, out.String())
+	}
+	out.Reset()
+	errb.Reset()
+	if rc := run([]string{"help"}, &out, &errb); rc != exitOK || !strings.Contains(out.String(), "Usage:") {
+		t.Errorf("help rc=%d", rc)
+	}
+	out.Reset()
+	errb.Reset()
+	if rc := run([]string{"unknown"}, &out, &errb); rc != exitUsage {
+		t.Errorf("unknown rc=%d", rc)
+	}
+
+	// cmdInfo on valid file and missing file.
+	dir := t.TempDir()
+	vault := filepath.Join(dir, "info.vc")
+	if err := os.WriteFile(vault, make([]byte, 4<<20), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	out.Reset()
+	errb.Reset()
+	if rc := run([]string{"info", vault}, &out, &errb); rc != exitOK || !strings.Contains(out.String(), "Data area:") {
+		t.Errorf("info rc=%d out=%q err=%q", rc, out.String(), errb.String())
+	}
+	out.Reset()
+	errb.Reset()
+	if rc := run([]string{"info", filepath.Join(dir, "nope.vc")}, &out, &errb); rc != exitError {
+		t.Errorf("info missing rc=%d", rc)
+	}
+
+	// cmdCreate dry-run & flag validation.
+	out.Reset()
+	errb.Reset()
+	if rc := run([]string{"create", "--dry-run", "--size", "4M", "--fs", "exfat", filepath.Join(dir, "new.vc")}, &out, &errb); rc != exitOK || !strings.Contains(out.String(), "Dry run") {
+		t.Errorf("create dry-run rc=%d out=%q err=%q", rc, out.String(), errb.String())
+	}
+	if rc := run([]string{"create", "--size", "bad", filepath.Join(dir, "new.vc")}, &out, &errb); rc != exitUsage {
+		t.Errorf("create bad size rc=%d", rc)
+	}
+	if rc := run([]string{"create", "--fs", "ntfs", filepath.Join(dir, "new.vc")}, &out, &errb); rc != exitUsage {
+		t.Errorf("create bad fs rc=%d", rc)
+	}
+
+	// Text status: empty, closed, --quiet closed, and stale record.
+	out.Reset()
+	errb.Reset()
+	if rc := run([]string{"status"}, &out, &errb); rc != exitOK || !strings.Contains(out.String(), "No vaults are open.") {
+		t.Errorf("status empty rc=%d out=%q", rc, out.String())
+	}
+	out.Reset()
+	errb.Reset()
+	if rc := run([]string{"status", vault}, &out, &errb); rc != exitOK || !strings.Contains(out.String(), "is closed.") {
+		t.Errorf("status closed rc=%d out=%q", rc, out.String())
+	}
+	out.Reset()
+	errb.Reset()
+	if rc := run([]string{"status", "--quiet", vault}, &out, &errb); rc != exitOK || out.Len() != 0 {
+		t.Errorf("status --quiet closed rc=%d out=%q", rc, out.String())
+	}
+	staleJSON := `{"name":"stalev","vault":"/tmp/stalev.vc","loop":"/dev/loop99","mapping":"oppacrypt-stalev","mountpoint":"/tmp/m","fs":"exfat","read_only":true,"created_mountpoint":false,"opened":"2026-12-20T00:00:00Z"}`
+	if err := os.WriteFile(filepath.Join(session.StateDir, "stalev.json"), []byte(staleJSON), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	out.Reset()
+	errb.Reset()
+	if rc := run([]string{"status"}, &out, &errb); rc != exitOK || !strings.Contains(out.String(), "stale record") {
+		t.Errorf("status stale rc=%d out=%q", rc, out.String())
+	}
+
+	// Non-root open/close refuse via needRoot.
+	if os.Geteuid() != 0 {
+		out.Reset()
+		errb.Reset()
+		if rc := run([]string{"open", vault}, &out, &errb); rc != exitError || !strings.Contains(errb.String(), "needs root") {
+			t.Errorf("non-root open rc=%d err=%q", rc, errb.String())
+		}
+		out.Reset()
+		errb.Reset()
+		if rc := run([]string{"close", "stalev"}, &out, &errb); rc != exitError || !strings.Contains(errb.String(), "needs root") {
+			t.Errorf("non-root close rc=%d err=%q", rc, errb.String())
+		}
+		out.Reset()
+		errb.Reset()
+		if rc := run([]string{"create", "--size", "4M", "--fs", "exfat", filepath.Join(dir, "fmt.vc")}, &out, &errb); rc != exitError {
+			t.Errorf("non-root create exfat rc=%d", rc)
+		}
+	}
+}
