@@ -163,10 +163,28 @@ func CheckName(name string) error {
 	return nil
 }
 
-// tool runs a system program with a fixed PATH and returns its output.
+// toolDirs is where the system programs live. The PATH of the process comes
+// from the caller, and these programs run as root.
+var toolDirs = []string{"/usr/sbin", "/usr/bin", "/sbin", "/bin"}
+
+func findTool(name string) (string, error) {
+	for _, dir := range toolDirs {
+		p := filepath.Join(dir, name)
+		if fi, err := os.Stat(p); err == nil && fi.Mode().IsRegular() && fi.Mode()&0o111 != 0 {
+			return p, nil
+		}
+	}
+	return "", fmt.Errorf("%s not found in %s", name, strings.Join(toolDirs, ":"))
+}
+
+// tool runs a system program from toolDirs and returns its output.
 func tool(stdin []byte, name string, args ...string) (string, error) {
-	cmd := exec.Command(name, args...)
-	cmd.Env = []string{"PATH=/usr/sbin:/usr/bin:/sbin:/bin", "LC_ALL=C"}
+	path, err := findTool(name)
+	if err != nil {
+		return "", err
+	}
+	cmd := exec.Command(path, args...) //nolint:gosec // G204: fixed directories, fixed names
+	cmd.Env = []string{"PATH=" + strings.Join(toolDirs, ":"), "LC_ALL=C"}
 	if stdin != nil {
 		cmd.Stdin = bytes.NewReader(stdin)
 	}
@@ -180,19 +198,27 @@ func tool(stdin []byte, name string, args ...string) (string, error) {
 
 // LoopFor returns the loop device backed by the file at path, or "" if
 // there is none. It reads sysfs and needs no privileges. It also sees a
-// vault opened by VeraCrypt or cryptsetup.
+// vault opened by VeraCrypt or cryptsetup, and one opened under another name
+// of the same file (a hard link): two devices over one file destroy its data.
 func LoopFor(path string) (string, error) {
 	abs, err := resolve(path)
 	if err != nil {
 		return "", err
 	}
+	self, serr := os.Stat(abs)
 	files, _ := filepath.Glob("/sys/block/loop*/loop/backing_file")
 	for _, f := range files {
 		b, err := os.ReadFile(f)
 		if err != nil {
 			continue
 		}
-		if strings.TrimSuffix(string(b), "\n") == abs {
+		backing := strings.TrimSuffix(string(b), "\n")
+		same := backing == abs
+		if !same && serr == nil {
+			fi, err := os.Stat(backing)
+			same = err == nil && os.SameFile(fi, self)
+		}
+		if same {
 			return "/dev/" + strings.Split(f, "/")[3], nil
 		}
 	}
@@ -260,6 +286,10 @@ func writeState(s *State) error {
 
 // List returns the recorded open vaults.
 func List() ([]State, error) {
+	// Glob hides read errors, and "cannot look" is not "nothing is open".
+	if _, err := os.ReadDir(StateDir); err != nil && !errors.Is(err, os.ErrNotExist) {
+		return nil, err
+	}
 	files, err := filepath.Glob(filepath.Join(StateDir, "*.json"))
 	if err != nil {
 		return nil, err
@@ -360,6 +390,12 @@ func detach(mapping, loop string) error {
 	return first
 }
 
+// formatMapping names the temporary mapping of this run. No vault can have
+// that name: CheckName refuses a leading dot.
+func formatMapping() string {
+	return fmt.Sprintf("%s.format-%d", mappingPrefix, os.Getpid())
+}
+
 // Format writes a new filesystem into a closed vault. fs is "exfat" or
 // "ext4". It destroys whatever the data area held.
 func Format(vault string, h *header.Header, l volume.Layout, fs string, own Owner) error {
@@ -373,7 +409,7 @@ func Format(vault string, h *header.Header, l volume.Layout, fs string, own Owne
 	if loop, _ := LoopFor(abs); loop != "" {
 		return fmt.Errorf("%s is attached to %s: %w", abs, loop, ErrBusy)
 	}
-	mapping := fmt.Sprintf("%sformat-%d", mappingPrefix, os.Getpid())
+	mapping := formatMapping()
 	loop, err := attach(abs, mapping, h, l, false)
 	if err != nil {
 		return err
@@ -387,7 +423,7 @@ func FormatFD(f *os.File, vaultPath string, h *header.Header, l volume.Layout, f
 	if fs != "exfat" && fs != "ext4" {
 		return fmt.Errorf("unsupported filesystem %q", fs)
 	}
-	mapping := fmt.Sprintf("%sformat-%d", mappingPrefix, os.Getpid())
+	mapping := formatMapping()
 	loop, err := attachFD(f, vaultPath, mapping, h, l, false)
 	if err != nil {
 		return err
@@ -534,7 +570,8 @@ func Open(o OpenOptions) (st *State, err error) {
 	case "exfat":
 		opts = fmt.Sprintf("nodev,nosuid,noexec,uid=%d,gid=%d,umask=077", o.Owner.UID, o.Owner.GID)
 	case "ext4":
-		opts = "nodev,nosuid,noexec"
+		// Otherwise the superblock decides, and it can ask for a kernel panic.
+		opts = "nodev,nosuid,noexec,errors=remount-ro"
 	case "":
 		return nil, ErrNoFS
 	default:

@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"os/signal"
 	"path/filepath"
 	"strconv"
 	"strings"
@@ -24,7 +25,7 @@ import (
 	"github.com/hexawulf/oppacrypt-cli/internal/volume"
 )
 
-var version = "0.6.0"
+var version = "0.6.1"
 
 //go:embed dev.0xwulf.oppacrypt.policy
 var embeddedPolkitPolicy []byte
@@ -75,12 +76,23 @@ func main() {
 	os.Exit(run(os.Args[1:], os.Stdout, os.Stderr))
 }
 
+// holdSignals makes the run finish what it starts now. Dying between two steps
+// would leave the decrypted device behind without a record, where status does
+// not show it. The programs it starts inherit this, so Ctrl-C does not reach
+// them either. Only for the last, short part of a run; it is not undone.
+func holdSignals() {
+	signal.Ignore(syscall.SIGINT, syscall.SIGTERM, syscall.SIGHUP, syscall.SIGQUIT, syscall.SIGTSTP)
+}
+
 func run(args []string, out, errw io.Writer) int {
 	if len(args) == 0 {
 		fmt.Fprint(errw, usage)
 		return exitUsage
 	}
 	if os.Geteuid() == 0 {
+		// The umask is the caller's. With 077 the state directory would be
+		// unreadable, and status would not see the open vault.
+		syscall.Umask(0o022)
 		_, pkexecSet := os.LookupEnv("PKEXEC_UID")
 		_, sudoSet := os.LookupEnv("SUDO_UID")
 		if pkexecSet || sudoSet {
@@ -90,9 +102,6 @@ func run(args []string, out, errw io.Writer) int {
 				return exitError
 			}
 			if own.Mode == session.CallerPkexec {
-				// The umask is the caller's. With 077 the state directory
-				// would be unreadable and the vault look foreign in status.
-				syscall.Umask(0o022)
 				switch args[0] {
 				case "open", "close", "create":
 				default:
@@ -301,6 +310,7 @@ func cmdCreate(args []string, out, errw io.Writer) int {
 			_ = cf.Close()
 		}
 		if err == nil && *fsType != "none" {
+			holdSignals()
 			err = session.Format(pos[0], r.Primary.Header, r.Layout, *fsType, own)
 		}
 		if err != nil {
@@ -372,6 +382,7 @@ func cmdCreatePkexec(vaultPath string, size int64, fsType string, pim, iters int
 	defer r.Wipe()
 
 	if fsType != "none" {
+		holdSignals()
 		if err := session.FormatFD(vf, vaultPath, r.Primary.Header, r.Layout, fsType, own); err != nil {
 			return fail("create failed, vault removed", err)
 		}
