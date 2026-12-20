@@ -1,3 +1,7 @@
+<p align="center">
+  <img src="docs/assets/oppacrypt.png" width="180" alt="Oppacrypt avatar: a teal robot helmet with a glowing visor and a padlock">
+</p>
+
 # 🔐 oppacrypt-cli
 
 [![CI](https://github.com/hexawulf/oppacrypt-cli/actions/workflows/ci.yml/badge.svg)](https://github.com/hexawulf/oppacrypt-cli/actions/workflows/ci.yml)
