@@ -1,0 +1,49 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE policyconfig PUBLIC "-//freedesktop//DTD PolicyKit Policy Configuration 1.0//EN"
+ "http://www.freedesktop.org/standards/PolicyKit/1/policyconfig.dtd">
+<!--
+  Polkit policy for oppacrypt-cli (desktop panel integration via pkexec).
+  open and create always ask for admin authentication (auth_admin).
+  close is allowed without a prompt in an active local session (yes), so
+  locking vaults on screen lock or from the panel stays frictionless.
+-->
+<policyconfig>
+  <vendor>0xWulf</vendor>
+  <vendor_url>https://github.com/hexawulf/oppacrypt-cli</vendor_url>
+
+  <action id="dev.0xwulf.oppacrypt.open">
+    <description>Open an encrypted vault</description>
+    <message>Open an encrypted vault</message>
+    <defaults>
+      <allow_any>auth_admin</allow_any>
+      <allow_inactive>auth_admin</allow_inactive>
+      <allow_active>auth_admin</allow_active>
+    </defaults>
+    <annotate key="org.freedesktop.policykit.exec.path">/usr/local/bin/oppacrypt-cli</annotate>
+    <annotate key="org.freedesktop.policykit.exec.argv1">open</annotate>
+  </action>
+
+  <action id="dev.0xwulf.oppacrypt.close">
+    <description>Close an encrypted vault</description>
+    <message>Close an encrypted vault</message>
+    <defaults>
+      <allow_any>auth_admin</allow_any>
+      <allow_inactive>auth_admin</allow_inactive>
+      <allow_active>yes</allow_active>
+    </defaults>
+    <annotate key="org.freedesktop.policykit.exec.path">/usr/local/bin/oppacrypt-cli</annotate>
+    <annotate key="org.freedesktop.policykit.exec.argv1">close</annotate>
+  </action>
+
+  <action id="dev.0xwulf.oppacrypt.create">
+    <description>Create an encrypted vault</description>
+    <message>Create an encrypted vault</message>
+    <defaults>
+      <allow_any>auth_admin</allow_any>
+      <allow_inactive>auth_admin</allow_inactive>
+      <allow_active>auth_admin</allow_active>
+    </defaults>
+    <annotate key="org.freedesktop.policykit.exec.path">/usr/local/bin/oppacrypt-cli</annotate>
+    <annotate key="org.freedesktop.policykit.exec.argv1">create</annotate>
+  </action>
+</policyconfig>

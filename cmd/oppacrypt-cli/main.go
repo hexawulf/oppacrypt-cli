@@ -4,6 +4,7 @@ package main
 
 import (
 	"bytes"
+	_ "embed"
 	"errors"
 	"flag"
 	"fmt"
@@ -25,6 +26,9 @@ import (
 
 var version = "0.5.0"
 
+//go:embed dev.0xwulf.oppacrypt.policy
+var embeddedPolkitPolicy []byte
+
 // Exit codes, SPEC.md section 4.2.
 const (
 	exitOK          = 0
@@ -45,6 +49,7 @@ const usage = `Usage:
   oppacrypt-cli passwd         <vault> [--pim N] [--new-pim N] [--dry-run]
   oppacrypt-cli header-restore <vault> [--pim N] [--dry-run]
   oppacrypt-cli info           <vault>
+  oppacrypt-cli polkit-policy
   oppacrypt-cli version
 
 create          Write a new fixed-size vault and format it. Never overwrites a file.
@@ -56,6 +61,7 @@ verify          Check the password against both headers. Never mounts.
 passwd          Change the vault password (or PIM) by re-encrypting both headers.
 header-restore  Repair a damaged primary or backup header from the good one.
 info            Show what is knowable without the password.
+polkit-policy   Print the polkit policy XML for desktop pkexec integration.
 
 create, open, verify, passwd and header-restore ask for the password on the
 terminal, or read it with --password-fd N (passwd reads old\nnew\n). Under
@@ -104,6 +110,8 @@ func run(args []string, out, errw io.Writer) int {
 		return cmdHeaderRestore(args[1:], out, errw)
 	case "info":
 		return cmdInfo(args[1:], out, errw)
+	case "polkit-policy":
+		return cmdPolkitPolicy(args[1:], out, errw)
 	case "version", "--version":
 		fmt.Fprintln(out, "oppacrypt-cli", version)
 		return exitOK
@@ -136,6 +144,19 @@ func parse(fs *flag.FlagSet, args []string) ([]string, error) {
 		pos = append(pos, args[0])
 		args = args[1:]
 	}
+}
+
+func cmdPolkitPolicy(args []string, out, errw io.Writer) int {
+	if len(args) != 0 {
+		fmt.Fprint(errw, usage)
+		return exitUsage
+	}
+	_, err := out.Write(embeddedPolkitPolicy)
+	if err != nil {
+		fmt.Fprintln(errw, "oppacrypt-cli:", err)
+		return exitError
+	}
+	return exitOK
 }
 
 func cmdInfo(args []string, out, errw io.Writer) int {
