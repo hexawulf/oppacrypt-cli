@@ -109,9 +109,18 @@ func TestInvokingUserModesAndErrors(t *testing.T) {
 		t.Fatalf("root pkexec = %+v, %v", own, err)
 	}
 
-	// Both SUDO_UID and PKEXEC_UID set: refuse.
-	if _, err := invokingUser(0, 0, makeEnv(map[string]string{"SUDO_UID": curUIDStr, "PKEXEC_UID": curUIDStr})); err == nil {
-		t.Error("accepted both SUDO_UID and PKEXEC_UID")
+	// pkexec of polkit 128 sets SUDO_UID too. The same user in both is pkexec,
+	// the mode with the fewest rights.
+	own, err = invokingUser(0, 0, makeEnv(map[string]string{"SUDO_UID": curUIDStr, "PKEXEC_UID": curUIDStr}))
+	if err != nil || own.Mode != CallerPkexec || own.UID != curUID {
+		t.Errorf("pkexec with a matching SUDO_UID = %+v, %v", own, err)
+	}
+
+	// Two different or malformed callers: refuse.
+	for _, sudo := range []string{strconv.Itoa(curUID + 1), "", "abc", "0" + curUIDStr + "x"} {
+		if own, err := invokingUser(0, 0, makeEnv(map[string]string{"SUDO_UID": sudo, "PKEXEC_UID": curUIDStr})); err == nil {
+			t.Errorf("accepted SUDO_UID=%q with PKEXEC_UID=%s: %+v", sudo, curUIDStr, own)
+		}
 	}
 
 	// Malformed UID values: refuse.

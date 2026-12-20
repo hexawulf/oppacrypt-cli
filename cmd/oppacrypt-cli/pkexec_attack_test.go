@@ -253,15 +253,17 @@ func TestPkexecAttack12_BadUIDVars(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	// Both SUDO_UID and PKEXEC_UID set.
-	t.Run("both_set", func(t *testing.T) {
-		t.Setenv("SUDO_UID", "1000")
-		t.Setenv("PKEXEC_UID", "1000")
-		var out, errb bytes.Buffer
-		if rc := run([]string{"info", vault}, &out, &errb); rc == exitOK {
-			t.Errorf("attack (12): info succeeded with both SUDO_UID and PKEXEC_UID set")
-		}
-	})
+	// A SUDO_UID, matching or not, must not lift the pkexec restrictions.
+	for _, sudo := range []string{"1000", "0", "1001"} {
+		t.Run("both_set_"+sudo, func(t *testing.T) {
+			t.Setenv("SUDO_UID", sudo)
+			t.Setenv("PKEXEC_UID", "1000")
+			var out, errb bytes.Buffer
+			if rc := run([]string{"info", vault}, &out, &errb); rc == exitOK {
+				t.Errorf("attack (12): info succeeded with SUDO_UID=%s and PKEXEC_UID=1000", sudo)
+			}
+		})
+	}
 
 	// Malformed PKEXEC_UID values.
 	for _, bad := range []string{"", "-1", "notanumber", "+1000"} {

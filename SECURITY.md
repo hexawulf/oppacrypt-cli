@@ -35,7 +35,7 @@ See [the guide — Security model and limits](docs/GUIDE.md#%EF%B8%8F-security-m
 
 When invoked through polkit (`pkexec`, detected via `PKEXEC_UID` with `euid == 0`), oppacrypt-cli treats the caller as an unprivileged desktop user and enforces a strict privilege boundary so root never lends filesystem rights to the caller:
 
-- **Caller identity**: refuses if both `SUDO_UID` and `PKEXEC_UID` are set, or if either value is malformed or unresolvable.
+- **Caller identity**: a set `PKEXEC_UID` always means the strict mode, also when `SUDO_UID` names the same user (`pkexec` of polkit 128 sets both). Refuses if the two name different users, or if either value is malformed or unresolvable.
 - **Subcommand allowlist**: only `open`, `close`, and `create` may run under `pkexec`; all other subcommands are refused.
 - **Path and mountpoint confinement**: vault paths must be absolute; custom mountpoints are refused (`open` always uses `~/Oppacrypt/<name>`).
 - **Caller filesystem credentials**: vault files, parent directories for `create`, and `~/Oppacrypt/<name>` are opened/created on a dedicated locked OS thread with the caller's `fsuid`, `fsgid`, and supplementary groups (`SYS_SETGROUPS` + `SYS_SETFSGID` + `SYS_SETFSUID`); the OS thread is terminated on return so credentials cannot bleed across goroutines. Symlinks are rejected (`RESOLVE_NO_SYMLINKS` for `create` parents, `O_NOFOLLOW` for vault files and mountpoint directories below `$HOME`).
