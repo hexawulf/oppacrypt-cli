@@ -26,6 +26,11 @@ func requireRootCLI(t *testing.T) {
 func setupPkexecEnv(t *testing.T) (base, fakeHome string) {
 	t.Helper()
 	base = t.TempDir()
+	// See testCallerOwner in internal/session: without this the caller cannot
+	// reach the vault at all and the attacks prove nothing.
+	if err := os.Chmod(filepath.Dir(base), 0o755); err != nil { //nolint:gosec // G302: the caller must be able to enter it
+		t.Fatal(err)
+	}
 	if err := os.Chown(base, attackCallerUID, attackCallerGID); err != nil {
 		t.Fatal(err)
 	}

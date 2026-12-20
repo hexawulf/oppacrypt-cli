@@ -24,6 +24,11 @@ func requireRoot(t *testing.T) {
 func testCallerOwner(t *testing.T) (Owner, string) {
 	t.Helper()
 	base := t.TempDir()
+	// As root, t.TempDir's parent is 0700 root:root. The caller could not even
+	// reach the vault, and every attack would "fail" for the wrong reason.
+	if err := os.Chmod(filepath.Dir(base), 0o755); err != nil { //nolint:gosec // G302: the caller must be able to enter it
+		t.Fatal(err)
+	}
 	if err := os.Chown(base, testCallerUID, testCallerGID); err != nil {
 		t.Fatal(err)
 	}

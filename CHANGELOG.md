@@ -40,8 +40,15 @@ format, exit codes, and `sudo` / direct-root behaviour are unchanged.
   under the caller's `fsuid`/`fsgid`/groups on an isolated OS thread with
   symlink rejection (`RESOLVE_NO_SYMLINKS` / `O_NOFOLLOW`); attaches the
   checked file descriptor directly via `LOOP_SET_FD` ioctl; mounts directly
-  onto `/proc/self/fd/<fd>` with pre/post `readlink` verification; and
-  restricts `close` to matching `uid` and verified mount device source.
+  onto `/proc/self/fd/<fd>` with pre/post `readlink` verification.
+- `close` under `pkexec` works only on vaults recorded for the calling `uid`.
+  It finds the mount by device, unmounts through a directory descriptor
+  without following symlinks, and leaves a loop device alone that no longer
+  serves the vault. Swapping `~/Oppacrypt` for a symlink while `close` runs
+  cannot make it unmount anything else.
+- `OPPACRYPT_POLKIT=1` refuses when `/usr/local/bin`, or a directory above it,
+  can be changed by anyone but root: the policy lets `close` run as root
+  without a password, so a replaceable binary would be a root shell.
 - Documented the `pkexec` threat model in `SECURITY.md` and desktop setup in
   `docs/GUIDE.md`.
 

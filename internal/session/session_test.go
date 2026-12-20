@@ -251,7 +251,7 @@ func TestRootlessPkexecFSHelpers(t *testing.T) {
 		t.Error("prepareMountpointStrict accepted symlinked leaf")
 	}
 
-	// Auxiliary helpers: buildDMTable, LoopFor, mounted, mountSourceMatches, Live.
+	// Auxiliary helpers: buildDMTable, LoopFor, mounted, unmountDevice, loopBacksVault, Live.
 	tbl := buildDMTable(7680, make([]byte, 64), "/dev/loop0")
 	if !strings.Contains(string(tbl), "aes-xts-plain64") {
 		t.Errorf("unexpected dm table: %q", string(tbl))
@@ -262,8 +262,14 @@ func TestRootlessPkexecFSHelpers(t *testing.T) {
 	if mounted(dir) {
 		t.Error("temp dir reported as mounted")
 	}
-	if isM, _, err := mountSourceMatches(dir, "/dev/null"); err != nil || isM {
-		t.Errorf("mountSourceMatches temp dir = %v, %v", isM, err)
+	if err := unmountDevice("/dev/null", dir); err != nil {
+		t.Errorf("unmountDevice on a device that is not mounted: %v", err)
+	}
+	if err := unmountDevice("/dev/does-not-exist", dir); err == nil {
+		t.Error("unmountDevice accepted a missing device")
+	}
+	if loopBacksVault(&State{Mapping: "oppacrypt-none"}) || loopBacksVault(&State{Mapping: "oppacrypt-none", Loop: "/dev/loop9999"}) {
+		t.Error("loopBacksVault claimed a loop device that is not there")
 	}
 	st := &State{Mapping: "oppacrypt-definitely-nonexistent-mapping"}
 	if st.Live() {

@@ -230,6 +230,31 @@ func TestInstallScript(t *testing.T) {
 		}
 	})
 
+	// A passwordless "close" for a binary the user can replace is a root shell.
+	t.Run("polkit_needs_root_only_dirs", func(t *testing.T) {
+		script, err := os.ReadFile("install.sh")
+		if err != nil {
+			t.Fatal(err)
+		}
+		s := string(script)
+		start := strings.Index(s, "root_only() {")
+		if start < 0 || !strings.Contains(s, `! root_only "$parent"`) {
+			t.Fatal("install.sh does not check who can change the install directory")
+		}
+		fn := s[start : start+strings.Index(s[start:], "\n}\n")+3]
+		for _, shell := range shells(t) {
+			if shell[0] == "zsh" {
+				shell = []string{"zsh", "--emulate", "sh"}
+			}
+			for dir, want := range map[string]bool{"/": true, "/usr/bin": true, "/tmp": false, "/nonexistent": false, t.TempDir(): false} {
+				cmd := exec.Command(shell[0], append(append([]string{}, shell[1:]...), "-c", fn+`root_only "$1"`, "sh", dir)...)
+				if got := cmd.Run() == nil; got != want {
+					t.Errorf("%v: root_only %s = %v, want %v", shell, dir, got, want)
+				}
+			}
+		}
+	})
+
 	t.Run("polkit_installs_mode_644", func(t *testing.T) {
 		for _, shell := range shells(t) {
 			t.Run(strings.Join(shell, "_"), func(t *testing.T) {

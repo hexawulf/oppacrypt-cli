@@ -48,11 +48,13 @@ func setThreadFSCreds(own Owner) error {
 			gids = append(gids, uint32(g)) //nolint:gosec // G115: g >= 0 validated above
 		}
 	}
-	var ptr uintptr
+	var first *uint32
 	if len(gids) > 0 {
-		ptr = uintptr(unsafe.Pointer(&gids[0])) //nolint:gosec // G103: Linux setgroups syscall requires pointer to gid_t array
+		first = &gids[0]
 	}
-	if _, _, e1 := unix.RawSyscall(unix.SYS_SETGROUPS, uintptr(len(gids)), ptr, 0); e1 != 0 {
+	// The conversion must sit in the call itself: a uintptr held in a variable
+	// keeps neither the array alive nor its address valid.
+	if _, _, e1 := unix.RawSyscall(unix.SYS_SETGROUPS, uintptr(len(gids)), uintptr(unsafe.Pointer(first)), 0); e1 != 0 { //nolint:gosec // G103: setgroups takes a gid_t array
 		return fmt.Errorf("setgroups: %w", e1)
 	}
 	_, _, _ = unix.RawSyscall(unix.SYS_SETFSGID, uintptr(own.GID), 0, 0)
@@ -96,7 +98,7 @@ func OpenVaultForCaller(vaultPath string, readOnly bool, own Owner) (*os.File, s
 		return oerr
 	})
 	if err != nil {
-		return nil, "", err
+		return nil, "", pathError("open", vaultPath, err)
 	}
 	f := os.NewFile(uintptr(fd), vaultPath) //nolint:gosec // G115: valid non-negative fd from unix.Open
 	fi, err := f.Stat()
@@ -133,14 +135,14 @@ func CheckCreateForCaller(vaultPath string, size int64, own Owner) (volume.Layou
 	err = AsFSUser(own, func() error {
 		pfd, oerr := openDirNoSymlinks(parent)
 		if oerr != nil {
-			return oerr
+			return pathError("open", parent, oerr)
 		}
 		defer func() { _ = unix.Close(pfd) }()
 		var st unix.Stat_t
 		if serr := unix.Fstatat(pfd, base, &st, unix.AT_SYMLINK_NOFOLLOW); serr == nil {
 			return fmt.Errorf("%s already exists; refusing to overwrite", vaultPath)
 		} else if !errors.Is(serr, unix.ENOENT) {
-			return serr
+			return pathError("stat", vaultPath, serr)
 		}
 		return checkFreeSpaceFD(pfd, size)
 	})
@@ -174,7 +176,7 @@ func CreateVaultForCaller(vaultPath string, size int64, own Owner) (file *os.Fil
 		var oerr error
 		parentFD, oerr = openDirNoSymlinks(parent)
 		if oerr != nil {
-			return oerr
+			return pathError("open", parent, oerr)
 		}
 		if ferr := checkFreeSpaceFD(parentFD, size); ferr != nil {
 			_ = unix.Close(parentFD)
@@ -185,7 +187,7 @@ func CreateVaultForCaller(vaultPath string, size int64, own Owner) (file *os.Fil
 		if oerr != nil {
 			_ = unix.Close(parentFD)
 			parentFD = -1
-			return oerr
+			return pathError("create", vaultPath, oerr)
 		}
 		return nil
 	})
@@ -209,6 +211,15 @@ func CreateVaultForCaller(vaultPath string, size int64, own Owner) (file *os.Fil
 		}
 	}
 	return f, l, remove, closeParent, nil
+}
+
+// pathError names the path in an error from a raw system call, and explains
+// ELOOP, whose own text ("too many levels of symbolic links") misleads here.
+func pathError(op, path string, err error) error {
+	if errors.Is(err, unix.ELOOP) {
+		return fmt.Errorf("%s %s: the path contains a symbolic link; use the real path: %w", op, path, err)
+	}
+	return &os.PathError{Op: op, Path: path, Err: err}
 }
 
 func closeFD(fd int) error {
@@ -437,38 +448,95 @@ func mountOnFD(dev string, mpFD int, expectedMP, fs string, readOnly bool, own O
 
 	after, err := os.Readlink(fdPath)
 	if err != nil || after != expectedMP {
-		// Directory moved during mount(2); undo immediately on the real location.
-		if err == nil && after != "" {
-			_ = unix.Unmount(after, 0)
-		} else {
-			_ = unix.Unmount(fdPath, 0)
-		}
+		// Directory moved during mount(2); undo it wherever the mount is now.
+		_ = unmountDevice(dev, after)
 		return fmt.Errorf("mountpoint changed during mount (expected %s, now %s)", expectedMP, after)
 	}
 	return nil
 }
 
-// mountSourceMatches checks /proc/self/mountinfo for a mount at dir and
-// reports whether its block device major:minor matches dev.
-func mountSourceMatches(dir, dev string) (isMounted bool, matches bool, err error) {
+// mountsOf returns where the block device dev is mounted, from mountinfo.
+// The kernel keeps these paths current when a parent directory is renamed.
+func mountsOf(rdev uint64) ([]string, error) {
 	b, err := os.ReadFile("/proc/self/mountinfo")
 	if err != nil {
-		return false, false, err
+		return nil, err
 	}
-	var foundMajMin string
+	want := fmt.Sprintf("%d:%d", unix.Major(rdev), unix.Minor(rdev))
+	var out []string
 	for _, line := range strings.Split(string(b), "\n") {
-		f := strings.Fields(line)
-		if len(f) > 4 && unescape(f[4]) == dir {
-			foundMajMin = f[2]
+		if f := strings.Fields(line); len(f) > 4 && f[2] == want {
+			out = append(out, unescape(f[4]))
 		}
 	}
-	if foundMajMin == "" {
-		return false, false, nil
+	return out, nil
+}
+
+// unmountDevice unmounts the filesystem on dev and nothing else. The caller
+// can rename directories or plant symlinks at any moment, so the mount is
+// found by device, its parent is opened without following symlinks, the entry
+// below that descriptor is checked to be this device, and umount2 acts on that
+// entry. A mountpoint cannot be renamed or replaced while it is mounted.
+// prefer decides when the device is mounted in more than one place.
+func unmountDevice(dev, prefer string) error {
+	var ds unix.Stat_t
+	if err := unix.Stat(dev, &ds); err != nil {
+		return pathError("stat", dev, err)
 	}
+	mounts, err := mountsOf(ds.Rdev)
+	if err != nil {
+		return err
+	}
+	if len(mounts) == 0 {
+		return nil
+	}
+	target := mounts[0]
+	for _, m := range mounts {
+		if m == prefer {
+			target = m
+		}
+	}
+	if len(mounts) > 1 && target != prefer {
+		return fmt.Errorf("%s is mounted in %d places, none of them %s: %w", dev, len(mounts), prefer, ErrBusy)
+	}
+
+	parent, base := filepath.Split(target)
+	pfd, err := unix.Openat2(unix.AT_FDCWD, parent, &unix.OpenHow{
+		Flags:   unix.O_PATH | unix.O_DIRECTORY | unix.O_CLOEXEC,
+		Resolve: unix.RESOLVE_NO_SYMLINKS,
+	})
+	if err != nil {
+		return pathError("open", parent, err)
+	}
+	defer func() { _ = unix.Close(pfd) }()
 	var st unix.Stat_t
-	if err := unix.Stat(dev, &st); err != nil {
-		return true, false, nil
+	if err := unix.Fstatat(pfd, base, &st, unix.AT_SYMLINK_NOFOLLOW); err != nil {
+		return pathError("stat", target, err)
 	}
-	wantMajMin := fmt.Sprintf("%d:%d", unix.Major(st.Rdev), unix.Minor(st.Rdev))
-	return true, foundMajMin == wantMajMin, nil
+	if st.Dev != ds.Rdev {
+		return fmt.Errorf("the mount at %s moved or does not belong to %s; refusing to unmount", target, dev)
+	}
+	if err := unix.Unmount(fmt.Sprintf("/proc/self/fd/%d/%s", pfd, base), unix.UMOUNT_NOFOLLOW); err != nil {
+		if errors.Is(err, unix.EBUSY) {
+			return fmt.Errorf("%w: %s is in use", ErrBusy, target)
+		}
+		return pathError("unmount", target, err)
+	}
+	return nil
+}
+
+// loopBacksVault reports whether st.Loop still serves this vault. A record can
+// outlive its mapping, and the kernel hands free loop numbers to others.
+func loopBacksVault(st *State) bool {
+	if st.Loop == "" {
+		return false
+	}
+	var ds unix.Stat_t
+	if err := unix.Stat("/dev/mapper/"+st.Mapping, &ds); err == nil {
+		_, err := os.Stat(fmt.Sprintf("/sys/dev/block/%d:%d/slaves/%s",
+			unix.Major(ds.Rdev), unix.Minor(ds.Rdev), filepath.Base(st.Loop)))
+		return err == nil
+	}
+	b, err := os.ReadFile(filepath.Join("/sys/block", filepath.Base(st.Loop), "loop/backing_file"))
+	return err == nil && strings.TrimSuffix(string(b), "\n") == st.Vault
 }

@@ -555,7 +555,13 @@ func Open(o OpenOptions) (st *State, err error) {
 			return nil, err
 		}
 	}
-	undo = append(undo, func() { _, _ = tool(nil, "umount", mp) })
+	undo = append(undo, func() {
+		if strict {
+			_ = unmountDevice(dev, mp)
+			return
+		}
+		_, _ = tool(nil, "umount", mp)
+	})
 
 	ownerUID := o.Owner.UID
 	st = &State{
@@ -639,6 +645,7 @@ func CloseFor(target string, own Owner) (*State, error) {
 	if err != nil {
 		return nil, err
 	}
+	loop := st.Loop
 	if own.Mode == CallerPkexec {
 		if st.UID == nil {
 			return st, fmt.Errorf("vault %q was opened without an owner record; close it with: sudo oppacrypt-cli close %s", st.Name, st.Name)
@@ -646,24 +653,22 @@ func CloseFor(target string, own Owner) (*State, error) {
 		if *st.UID != own.UID {
 			return st, fmt.Errorf("vault %q belongs to uid %d, not uid %d", st.Name, *st.UID, own.UID)
 		}
-		isMounted, matches, merr := mountSourceMatches(st.Mountpoint, "/dev/mapper/"+st.Mapping)
-		if merr != nil {
-			return st, merr
+		if st.Live() {
+			if err := unmountDevice("/dev/mapper/"+st.Mapping, st.Mountpoint); err != nil {
+				return st, err
+			}
+		} else if mounted(st.Mountpoint) {
+			return st, fmt.Errorf("mount at %s does not belong to mapping %s; refusing to unmount", st.Mountpoint, st.Mapping)
 		}
-		if isMounted {
-			if !matches {
-				return st, fmt.Errorf("mount at %s does not belong to mapping %s; refusing to unmount", st.Mountpoint, st.Mapping)
-			}
-			if _, err := tool(nil, "umount", st.Mountpoint); err != nil {
-				return st, fmt.Errorf("%w: %v", ErrBusy, err)
-			}
+		if !loopBacksVault(st) {
+			loop = ""
 		}
 	} else if mounted(st.Mountpoint) {
 		if _, err := tool(nil, "umount", st.Mountpoint); err != nil {
 			return st, fmt.Errorf("%w: %v", ErrBusy, err)
 		}
 	}
-	if err := detach(st.Mapping, st.Loop); err != nil {
+	if err := detach(st.Mapping, loop); err != nil {
 		return st, err
 	}
 	if err := os.Remove(statePath(st.Name)); err != nil && !errors.Is(err, os.ErrNotExist) {

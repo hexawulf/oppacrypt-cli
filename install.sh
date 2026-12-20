@@ -148,6 +148,22 @@ find_tool() {
 	return 1
 }
 
+# root_only DIR: true if DIR and every parent belong to root and nobody else
+# can write to them.
+root_only() {
+	p="$1"
+	while :; do
+		# shellcheck disable=SC2012 # one directory, and stat(1) is not POSIX
+		meta="$(ls -ldn "$p" 2>/dev/null | awk '{ print $1, $3 }')"
+		[ "${meta#* }" = 0 ] || return 1
+		case "${meta%% *}" in
+		?????w* | ????????w*) return 1 ;;
+		esac
+		[ "$p" != / ] || return 0
+		p="$(dirname "$p")"
+	done
+}
+
 check_runtime_tools() {
 	missing=""
 	for t in losetup dmsetup blkid mount umount; do
@@ -225,6 +241,7 @@ main() {
 		die "OPPACRYPT_POLKIT=1 requires --dir ${DEFAULT_DIR} (the policy hardcodes ${DEFAULT_DIR}/oppacrypt-cli; got ${dir})"
 	fi
 
+	# Tests only: install below this directory instead of /.
 	root="${OPPACRYPT_ROOT:-}"
 	root="${root%/}"
 	target_dir="${root}${dir}"
@@ -245,6 +262,11 @@ main() {
 
 	polkit_sudo=""
 	if [ "$install_polkit" = 1 ]; then
+		# The policy lets an active session run "oppacrypt-cli close" as root
+		# without a password. Whoever can replace the binary would be root.
+		if [ -z "$root" ] && ! root_only "$parent"; then
+			die "OPPACRYPT_POLKIT=1 refused: ${parent} or a directory above it can be changed by someone other than root, who could then replace a program that polkit runs as root without a password. Fix it first, e.g.: sudo chown root:root ${parent} && sudo chmod 755 ${parent}"
+		fi
 		pparent="$target_polkit_dir"
 		while [ ! -d "$pparent" ]; do pparent="$(dirname "$pparent")"; done
 		if [ "$(id -u)" != 0 ] && [ ! -w "$pparent" ]; then

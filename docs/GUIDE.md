@@ -121,6 +121,8 @@ Desktop integrations (such as the [Oppacrypt Omarchy plugin](https://github.com/
 curl -fsSL https://raw.githubusercontent.com/hexawulf/oppacrypt-cli/main/install.sh | OPPACRYPT_POLKIT=1 sh
 ```
 
+The installer refuses if anyone but root can change `/usr/local/bin`, because the policy lets `close` run as root without a password.
+
 Or inspect the embedded policy XML first:
 
 ```bash
@@ -135,7 +137,7 @@ The policy defines three actions for `/usr/local/bin/oppacrypt-cli`:
 | `dev.0xwulf.oppacrypt.close` | `close` | `yes` (no prompt) | `auth_admin` |
 | `dev.0xwulf.oppacrypt.create` | `create` | `auth_admin` (every time) | `auth_admin` |
 
-Under `pkexec`, oppacrypt-cli runs in strict mode: only `open`, `close` and `create` are permitted, vault paths must be absolute, custom mountpoints are rejected (`~/Oppacrypt/<name>` only), vault and mountpoint filesystem operations run with the caller's own UID/GID/groups, and `close` only closes vaults owned by the calling UID.
+Under `pkexec`, oppacrypt-cli runs in strict mode: only `open`, `close` and `create` are permitted, vault paths must be absolute, custom mountpoints are rejected (`~/Oppacrypt/<name>` only), vault and mountpoint filesystem operations run with the caller's own UID/GID/groups, `create` needs a path without symbolic links, and `close` only closes vaults owned by the calling UID.
 
 To uninstall both the binary and the polkit policy:
 

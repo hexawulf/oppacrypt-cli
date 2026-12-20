@@ -90,6 +90,9 @@ func run(args []string, out, errw io.Writer) int {
 				return exitError
 			}
 			if own.Mode == session.CallerPkexec {
+				// The umask is the caller's. With 077 the state directory
+				// would be unreadable and the vault look foreign in status.
+				syscall.Umask(0o022)
 				switch args[0] {
 				case "open", "close", "create":
 				default:
