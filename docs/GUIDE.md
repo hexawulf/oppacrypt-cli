@@ -48,7 +48,7 @@ Nothing is written before step 6, so a failed check leaves your system as it was
 Pass options after `sh -s --`:
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/hexawulf/oppacrypt-cli/main/install.sh | sh -s -- --version 0.5.0 --dry-run
+curl -fsSL https://raw.githubusercontent.com/hexawulf/oppacrypt-cli/main/install.sh | sh -s -- --version 0.6.0 --dry-run
 ```
 
 | Option | Environment | Default | Does |
@@ -58,6 +58,7 @@ curl -fsSL https://raw.githubusercontent.com/hexawulf/oppacrypt-cli/main/install
 | `--dry-run` | | | print the version, URL and target, change nothing |
 | `-h`, `--help` | | | show the help |
 | | `OPPACRYPT_VERIFY_ATTESTATION=1` | off | also require the GitHub build attestation to verify (needs `gh`, logged in) |
+| | `OPPACRYPT_POLKIT=1` | off | also install the polkit policy to `/usr/local/share/polkit-1/actions/dev.0xwulf.oppacrypt.policy` (requires default `/usr/local/bin`) |
 | | `NO_COLOR=1` | | plain output |
 
 Keep the default directory. You run oppacrypt-cli with `sudo`, and `sudo` only finds programs in its `secure_path` (`/usr/local/bin` is in it on every mainstream distribution). A directory you can write to, such as `~/.local/bin`, also lets any program running as you replace the binary that root later runs. The installer warns in both cases.
@@ -115,6 +116,39 @@ rmdir ~/IronyKeys                    # the old, now empty, default mount directo
 ```
 
 Then change `ironykeys` to `oppacrypt-cli` in your scripts and aliases. Options and exit codes are the same. Releases up to v0.4.0 keep their original `ironykeys-linux-*` file names, so `install.sh` installs v0.5.0 and later only.
+
+### Desktop use with polkit (`pkexec`)
+
+Desktop integrations (such as the [Oppacrypt Omarchy plugin](https://github.com/hexawulf/oppacrypt)) invoke `/usr/local/bin/oppacrypt-cli` via `pkexec` instead of `sudo`. Install the binary and its polkit policy together:
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/hexawulf/oppacrypt-cli/main/install.sh | OPPACRYPT_POLKIT=1 sh
+```
+
+The installer refuses if anyone but root can change `/usr/local/bin`, because the policy lets `close` run as root without a password.
+
+Or inspect the embedded policy XML first:
+
+```bash
+oppacrypt-cli polkit-policy
+```
+
+The policy defines three actions for `/usr/local/bin/oppacrypt-cli`:
+
+| Action | Subcommand | Active local session | Other sessions |
+|---|---|---|---|
+| `dev.0xwulf.oppacrypt.open` | `open` | `auth_admin` (every time) | `auth_admin` |
+| `dev.0xwulf.oppacrypt.close` | `close` | `yes` (no prompt) | `auth_admin` |
+| `dev.0xwulf.oppacrypt.create` | `create` | `auth_admin` (every time) | `auth_admin` |
+
+Under `pkexec`, oppacrypt-cli runs in strict mode: only `open`, `close` and `create` are permitted, vault paths must be absolute, custom mountpoints are rejected (`~/Oppacrypt/<name>` only), vault and mountpoint filesystem operations run with the caller's own UID/GID/groups, `create` needs a path without symbolic links, and `close` only closes vaults owned by the calling UID.
+
+To uninstall both the binary and the polkit policy:
+
+```bash
+oppacrypt-cli status                 # close every vault first
+sudo rm /usr/local/bin/oppacrypt-cli /usr/local/share/polkit-1/actions/dev.0xwulf.oppacrypt.policy
+```
 
 ### Uninstall
 
@@ -221,6 +255,7 @@ If something still uses the mountpoint (a shell whose current directory is insid
 - `oppacrypt-cli status` lists the open vaults.
 - `oppacrypt-cli status <vault|name>` says whether one vault is open.
 - `oppacrypt-cli status --quiet <vault>` prints nothing and only sets the exit code: `4` if open, `0` if closed.
+- `oppacrypt-cli status --json [<vault>...]` prints a single JSON object (schema version `1`) with `open` (every live recorded vault, including `uid`) and `vaults` (`closed`, `open`, `open-elsewhere`, `missing`, `unreadable`), exiting `0` whenever the query succeeds.
 
 `status` needs no root. It reads the kernel's loop devices, so it also reports a vault that VeraCrypt or `cryptsetup` has open.
 

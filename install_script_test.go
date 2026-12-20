@@ -40,7 +40,7 @@ func fakeRelease(t *testing.T, version string, tamper bool, reports string) (bas
 		reports = "oppacrypt-cli " + version
 	}
 	asset := "oppacrypt-cli-linux-" + installArch(t)
-	stub := fmt.Sprintf("#!/bin/sh\n[ \"$1\" = version ] && echo %q\n", reports)
+	stub := fmt.Sprintf("#!/bin/sh\ncase \"$1\" in\nversion) echo %q ;;\npolkit-policy) printf '<policyconfig><action id=\"dev.0xwulf.oppacrypt.open\"/></policyconfig>\\n' ;;\nesac\n", reports)
 	if err := os.WriteFile(filepath.Join(dir, asset), []byte(stub), 0o644); err != nil {
 		t.Fatal(err)
 	}
@@ -73,14 +73,22 @@ func shells(t *testing.T) [][]string {
 	return out
 }
 
-func runInstall(t *testing.T, shell []string, baseURL string, args ...string) (string, error) {
+func runInstallEnv(t *testing.T, shell []string, baseURL string, extraEnv []string, args ...string) (string, error) {
 	t.Helper()
 	argv := append(append(append([]string{}, shell[1:]...), "install.sh"), args...)
 	cmd := exec.Command(shell[0], argv...)
-	cmd.Env = append(os.Environ(), "OPPACRYPT_BASE_URL="+baseURL, "NO_COLOR=1",
-		"OPPACRYPT_VERSION=", "OPPACRYPT_INSTALL_DIR=", "OPPACRYPT_VERIFY_ATTESTATION=")
+	env := append(os.Environ(), "OPPACRYPT_BASE_URL="+baseURL, "NO_COLOR=1",
+		"OPPACRYPT_VERSION=", "OPPACRYPT_INSTALL_DIR=", "OPPACRYPT_VERIFY_ATTESTATION=",
+		"OPPACRYPT_POLKIT=", "OPPACRYPT_ROOT=")
+	env = append(env, extraEnv...)
+	cmd.Env = env
 	out, err := cmd.CombinedOutput()
 	return string(out), err
+}
+
+func runInstall(t *testing.T, shell []string, baseURL string, args ...string) (string, error) {
+	t.Helper()
+	return runInstallEnv(t, shell, baseURL, nil, args...)
 }
 
 func TestInstallScript(t *testing.T) {
@@ -186,8 +194,91 @@ func TestInstallScript(t *testing.T) {
 
 	t.Run("help", func(t *testing.T) {
 		out, err := runInstall(t, sh, "", "--help")
-		if err != nil || !strings.Contains(out, "OPPACRYPT_VERIFY_ATTESTATION") {
+		if err != nil || !strings.Contains(out, "OPPACRYPT_VERIFY_ATTESTATION") || !strings.Contains(out, "OPPACRYPT_POLKIT") {
 			t.Fatalf("help: %v\n%s", err, out)
+		}
+	})
+
+	t.Run("polkit_off_by_default", func(t *testing.T) {
+		root := t.TempDir()
+		out, err := runInstallEnv(t, sh, fakeRelease(t, "9.8.7", false, ""), []string{"OPPACRYPT_ROOT=" + root}, "--version", "9.8.7")
+		if err != nil {
+			t.Fatalf("install failed: %v\n%s", err, out)
+		}
+		policyPath := filepath.Join(root, "usr/local/share/polkit-1/actions/dev.0xwulf.oppacrypt.policy")
+		if _, err := os.Stat(policyPath); !os.IsNotExist(err) {
+			t.Errorf("polkit policy was installed even though OPPACRYPT_POLKIT was not set")
+		}
+	})
+
+	t.Run("polkit_refuses_non_default_dir", func(t *testing.T) {
+		dir := filepath.Join(t.TempDir(), "custom-bin")
+		out, err := runInstallEnv(t, sh, "file:///nonexistent", []string{"OPPACRYPT_POLKIT=1"}, "--version", "9.8.7", "--dir", dir, "--dry-run")
+		if err == nil || !strings.Contains(out, "/usr/local/bin") {
+			t.Fatalf("want refusal for non-default --dir with OPPACRYPT_POLKIT=1, got err=%v\n%s", err, out)
+		}
+	})
+
+	t.Run("polkit_dry_run_shows_policy", func(t *testing.T) {
+		root := t.TempDir()
+		out, err := runInstallEnv(t, sh, "file:///nonexistent", []string{"OPPACRYPT_POLKIT=1", "OPPACRYPT_ROOT=" + root}, "--version", "9.8.7", "--dry-run")
+		if err != nil || !strings.Contains(out, "/usr/local/share/polkit-1/actions/dev.0xwulf.oppacrypt.policy") {
+			t.Fatalf("polkit dry-run: err=%v\n%s", err, out)
+		}
+		if _, err := os.Stat(filepath.Join(root, "usr")); !os.IsNotExist(err) {
+			t.Errorf("dry run wrote files under temp root")
+		}
+	})
+
+	// A passwordless "close" for a binary the user can replace is a root shell.
+	t.Run("polkit_needs_root_only_dirs", func(t *testing.T) {
+		script, err := os.ReadFile("install.sh")
+		if err != nil {
+			t.Fatal(err)
+		}
+		s := string(script)
+		start := strings.Index(s, "root_only() {")
+		if start < 0 || !strings.Contains(s, `! root_only "$parent"`) {
+			t.Fatal("install.sh does not check who can change the install directory")
+		}
+		fn := s[start : start+strings.Index(s[start:], "\n}\n")+3]
+		for _, shell := range shells(t) {
+			if shell[0] == "zsh" {
+				shell = []string{"zsh", "--emulate", "sh"}
+			}
+			for dir, want := range map[string]bool{"/": true, "/usr/bin": true, "/tmp": false, "/nonexistent": false, t.TempDir(): false} {
+				cmd := exec.Command(shell[0], append(append([]string{}, shell[1:]...), "-c", fn+`root_only "$1"`, "sh", dir)...)
+				if got := cmd.Run() == nil; got != want {
+					t.Errorf("%v: root_only %s = %v, want %v", shell, dir, got, want)
+				}
+			}
+		}
+	})
+
+	t.Run("polkit_installs_mode_644", func(t *testing.T) {
+		for _, shell := range shells(t) {
+			t.Run(strings.Join(shell, "_"), func(t *testing.T) {
+				root := t.TempDir()
+				out, err := runInstallEnv(t, shell, fakeRelease(t, "9.8.7", false, ""), []string{"OPPACRYPT_POLKIT=1", "OPPACRYPT_ROOT=" + root}, "--version", "9.8.7")
+				if err != nil {
+					t.Fatalf("polkit install failed: %v\n%s", err, out)
+				}
+				if !strings.Contains(out, "Installed polkit policy: /usr/local/share/polkit-1/actions/dev.0xwulf.oppacrypt.policy") {
+					t.Errorf("missing polkit success message:\n%s", out)
+				}
+				policyPath := filepath.Join(root, "usr/local/share/polkit-1/actions/dev.0xwulf.oppacrypt.policy")
+				fi, err := os.Stat(policyPath)
+				if err != nil || fi.Mode().Perm() != 0o644 {
+					t.Fatalf("policy missing or not mode 0644: %v %v", err, fi)
+				}
+				raw, err := os.ReadFile(policyPath)
+				if err != nil || !strings.Contains(string(raw), "dev.0xwulf.oppacrypt.open") {
+					t.Fatalf("unexpected policy contents: %v %q", err, string(raw))
+				}
+				if left, _ := filepath.Glob(filepath.Join(filepath.Dir(policyPath), "*.tmp.*")); len(left) != 0 {
+					t.Errorf("policy temp files left behind: %v", left)
+				}
+			})
 		}
 	})
 }

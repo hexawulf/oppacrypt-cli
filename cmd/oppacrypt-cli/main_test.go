@@ -2,12 +2,14 @@ package main
 
 import (
 	"bytes"
+	"encoding/json"
 	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 
+	"github.com/hexawulf/oppacrypt-cli/internal/session"
 	"github.com/hexawulf/oppacrypt-cli/internal/volume"
 )
 
@@ -191,5 +193,183 @@ func TestPasswdAndHeaderRestoreCLI(t *testing.T) {
 	}
 	if rc, _, _ := runWithFD(t, "pass2\n", "verify", vault, "--pim", "2"); rc != exitOK {
 		t.Fatalf("verify after backup restore: rc=%d, want 0", rc)
+	}
+}
+
+func TestStatusJSON(t *testing.T) {
+	oldStateDir := session.StateDir
+	session.StateDir = t.TempDir()
+	defer func() { session.StateDir = oldStateDir }()
+
+	dir := t.TempDir()
+	closedVault := filepath.Join(dir, "closed.vc")
+	if err := os.WriteFile(closedVault, make([]byte, 4<<20), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	missingVault := filepath.Join(dir, "missing.vc")
+	unreadableVault := filepath.Join(dir, "unreadable.vc")
+	if err := os.WriteFile(unreadableVault, make([]byte, 4<<20), 0o000); err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = os.Chmod(unreadableVault, 0o600) }()
+	dirNotFile := filepath.Join(dir, "subdir.vc")
+	if err := os.Mkdir(dirNotFile, 0o700); err != nil {
+		t.Fatal(err)
+	}
+
+	// --json and --quiet together is a usage error.
+	var out, errb bytes.Buffer
+	if rc := run([]string{"status", "--json", "--quiet", closedVault}, &out, &errb); rc != exitUsage {
+		t.Fatalf("status --json --quiet rc=%d, want %d", rc, exitUsage)
+	}
+
+	// Empty state, no vault args.
+	out.Reset()
+	errb.Reset()
+	if rc := run([]string{"status", "--json"}, &out, &errb); rc != exitOK {
+		t.Fatalf("status --json rc=%d err=%s", rc, errb.String())
+	}
+	var res struct {
+		Schema  int             `json:"schema"`
+		Version string          `json:"version"`
+		Open    []session.State `json:"open"`
+		Vaults  []struct {
+			Path  string `json:"path"`
+			State string `json:"state"`
+			Name  string `json:"name"`
+		} `json:"vaults"`
+	}
+	if err := json.Unmarshal(out.Bytes(), &res); err != nil {
+		t.Fatalf("unmarshal: %v\nout=%s", err, out.String())
+	}
+	if res.Schema != 1 || res.Version != version || res.Open == nil || len(res.Open) != 0 || res.Vaults == nil || len(res.Vaults) != 0 {
+		t.Fatalf("unexpected empty json: %+v (raw: %s)", res, out.String())
+	}
+
+	// Multiple vault paths: closed, missing, unreadable (or dir when root).
+	out.Reset()
+	errb.Reset()
+	rc := run([]string{"status", "--json", closedVault, missingVault, unreadableVault, dirNotFile}, &out, &errb)
+	if rc != exitOK {
+		t.Fatalf("status --json multi rc=%d err=%s", rc, errb.String())
+	}
+	if err := json.Unmarshal(out.Bytes(), &res); err != nil {
+		t.Fatalf("unmarshal multi: %v", err)
+	}
+	if len(res.Vaults) != 4 {
+		t.Fatalf("len(vaults) = %d, want 4", len(res.Vaults))
+	}
+	if res.Vaults[0].State != "closed" || res.Vaults[0].Name != "closed" {
+		t.Errorf("vault[0] = %+v, want closed", res.Vaults[0])
+	}
+	if res.Vaults[1].State != "missing" || res.Vaults[1].Name != "missing" {
+		t.Errorf("vault[1] = %+v, want missing", res.Vaults[1])
+	}
+	if os.Geteuid() != 0 && res.Vaults[2].State != "unreadable" {
+		t.Errorf("vault[2] = %+v, want unreadable", res.Vaults[2])
+	}
+	if res.Vaults[3].State != "unreadable" {
+		t.Errorf("vault[3] (dir) = %+v, want unreadable", res.Vaults[3])
+	}
+}
+
+func TestRootlessCLICommands(t *testing.T) {
+	oldStateDir := session.StateDir
+	session.StateDir = t.TempDir()
+	defer func() { session.StateDir = oldStateDir }()
+
+	var out, errb bytes.Buffer
+	if rc := run(nil, &out, &errb); rc != exitUsage {
+		t.Errorf("no args rc=%d", rc)
+	}
+	out.Reset()
+	errb.Reset()
+	if rc := run([]string{"version"}, &out, &errb); rc != exitOK || !strings.Contains(out.String(), version) {
+		t.Errorf("version rc=%d out=%q", rc, out.String())
+	}
+	out.Reset()
+	errb.Reset()
+	if rc := run([]string{"help"}, &out, &errb); rc != exitOK || !strings.Contains(out.String(), "Usage:") {
+		t.Errorf("help rc=%d", rc)
+	}
+	out.Reset()
+	errb.Reset()
+	if rc := run([]string{"unknown"}, &out, &errb); rc != exitUsage {
+		t.Errorf("unknown rc=%d", rc)
+	}
+
+	// cmdInfo on valid file and missing file.
+	dir := t.TempDir()
+	vault := filepath.Join(dir, "info.vc")
+	if err := os.WriteFile(vault, make([]byte, 4<<20), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	out.Reset()
+	errb.Reset()
+	if rc := run([]string{"info", vault}, &out, &errb); rc != exitOK || !strings.Contains(out.String(), "Data area:") {
+		t.Errorf("info rc=%d out=%q err=%q", rc, out.String(), errb.String())
+	}
+	out.Reset()
+	errb.Reset()
+	if rc := run([]string{"info", filepath.Join(dir, "nope.vc")}, &out, &errb); rc != exitError {
+		t.Errorf("info missing rc=%d", rc)
+	}
+
+	// cmdCreate dry-run & flag validation.
+	out.Reset()
+	errb.Reset()
+	if rc := run([]string{"create", "--dry-run", "--size", "4M", "--fs", "exfat", filepath.Join(dir, "new.vc")}, &out, &errb); rc != exitOK || !strings.Contains(out.String(), "Dry run") {
+		t.Errorf("create dry-run rc=%d out=%q err=%q", rc, out.String(), errb.String())
+	}
+	if rc := run([]string{"create", "--size", "bad", filepath.Join(dir, "new.vc")}, &out, &errb); rc != exitUsage {
+		t.Errorf("create bad size rc=%d", rc)
+	}
+	if rc := run([]string{"create", "--fs", "ntfs", filepath.Join(dir, "new.vc")}, &out, &errb); rc != exitUsage {
+		t.Errorf("create bad fs rc=%d", rc)
+	}
+
+	// Text status: empty, closed, --quiet closed, and stale record.
+	out.Reset()
+	errb.Reset()
+	if rc := run([]string{"status"}, &out, &errb); rc != exitOK || !strings.Contains(out.String(), "No vaults are open.") {
+		t.Errorf("status empty rc=%d out=%q", rc, out.String())
+	}
+	out.Reset()
+	errb.Reset()
+	if rc := run([]string{"status", vault}, &out, &errb); rc != exitOK || !strings.Contains(out.String(), "is closed.") {
+		t.Errorf("status closed rc=%d out=%q", rc, out.String())
+	}
+	out.Reset()
+	errb.Reset()
+	if rc := run([]string{"status", "--quiet", vault}, &out, &errb); rc != exitOK || out.Len() != 0 {
+		t.Errorf("status --quiet closed rc=%d out=%q", rc, out.String())
+	}
+	staleJSON := `{"name":"stalev","vault":"/tmp/stalev.vc","loop":"/dev/loop99","mapping":"oppacrypt-stalev","mountpoint":"/tmp/m","fs":"exfat","read_only":true,"created_mountpoint":false,"opened":"2026-12-20T00:00:00Z"}`
+	if err := os.WriteFile(filepath.Join(session.StateDir, "stalev.json"), []byte(staleJSON), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	out.Reset()
+	errb.Reset()
+	if rc := run([]string{"status"}, &out, &errb); rc != exitOK || !strings.Contains(out.String(), "stale record") {
+		t.Errorf("status stale rc=%d out=%q", rc, out.String())
+	}
+
+	// Non-root open/close refuse via needRoot.
+	if os.Geteuid() != 0 {
+		out.Reset()
+		errb.Reset()
+		if rc := run([]string{"open", vault}, &out, &errb); rc != exitError || !strings.Contains(errb.String(), "needs root") {
+			t.Errorf("non-root open rc=%d err=%q", rc, errb.String())
+		}
+		out.Reset()
+		errb.Reset()
+		if rc := run([]string{"close", "stalev"}, &out, &errb); rc != exitError || !strings.Contains(errb.String(), "needs root") {
+			t.Errorf("non-root close rc=%d err=%q", rc, errb.String())
+		}
+		out.Reset()
+		errb.Reset()
+		if rc := run([]string{"create", "--size", "4M", "--fs", "exfat", filepath.Join(dir, "fmt.vc")}, &out, &errb); rc != exitError {
+			t.Errorf("non-root create exfat rc=%d", rc)
+		}
 	}
 }

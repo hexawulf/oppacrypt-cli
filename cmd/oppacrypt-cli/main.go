@@ -4,11 +4,13 @@ package main
 
 import (
 	"bytes"
+	_ "embed"
 	"errors"
 	"flag"
 	"fmt"
 	"io"
 	"os"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"syscall"
@@ -22,7 +24,10 @@ import (
 	"github.com/hexawulf/oppacrypt-cli/internal/volume"
 )
 
-var version = "0.5.0"
+var version = "0.6.0"
+
+//go:embed dev.0xwulf.oppacrypt.policy
+var embeddedPolkitPolicy []byte
 
 // Exit codes, SPEC.md section 4.2.
 const (
@@ -39,11 +44,12 @@ const usage = `Usage:
   oppacrypt-cli create         <vault> [--size 256M] [--fs exfat|ext4|none] [--pim N] [--dry-run]
   oppacrypt-cli open           <vault> [<mountpoint>] [--read-only] [--name NAME] [--pim N]
   oppacrypt-cli close          <vault|name>
-  oppacrypt-cli status         [<vault|name>] [--quiet]
+  oppacrypt-cli status         [<vault|name>] [--quiet] | --json [<vault>...]
   oppacrypt-cli verify         <vault> [--pim N]
   oppacrypt-cli passwd         <vault> [--pim N] [--new-pim N] [--dry-run]
   oppacrypt-cli header-restore <vault> [--pim N] [--dry-run]
   oppacrypt-cli info           <vault>
+  oppacrypt-cli polkit-policy
   oppacrypt-cli version
 
 create          Write a new fixed-size vault and format it. Never overwrites a file.
@@ -55,6 +61,7 @@ verify          Check the password against both headers. Never mounts.
 passwd          Change the vault password (or PIM) by re-encrypting both headers.
 header-restore  Repair a damaged primary or backup header from the good one.
 info            Show what is knowable without the password.
+polkit-policy   Print the polkit policy XML for desktop pkexec integration.
 
 create, open, verify, passwd and header-restore ask for the password on the
 terminal, or read it with --password-fd N (passwd reads old\nnew\n). Under
@@ -73,6 +80,28 @@ func run(args []string, out, errw io.Writer) int {
 		fmt.Fprint(errw, usage)
 		return exitUsage
 	}
+	if os.Geteuid() == 0 {
+		_, pkexecSet := os.LookupEnv("PKEXEC_UID")
+		_, sudoSet := os.LookupEnv("SUDO_UID")
+		if pkexecSet || sudoSet {
+			own, err := invokingUserFn()
+			if err != nil {
+				fmt.Fprintln(errw, "oppacrypt-cli:", err)
+				return exitError
+			}
+			if own.Mode == session.CallerPkexec {
+				// The umask is the caller's. With 077 the state directory
+				// would be unreadable and the vault look foreign in status.
+				syscall.Umask(0o022)
+				switch args[0] {
+				case "open", "close", "create":
+				default:
+					fmt.Fprintf(errw, "oppacrypt-cli: %s is not allowed under pkexec\n", args[0])
+					return exitError
+				}
+			}
+		}
+	}
 	switch args[0] {
 	case "create":
 		return cmdCreate(args[1:], out, errw)
@@ -84,6 +113,8 @@ func run(args []string, out, errw io.Writer) int {
 		return cmdHeaderRestore(args[1:], out, errw)
 	case "info":
 		return cmdInfo(args[1:], out, errw)
+	case "polkit-policy":
+		return cmdPolkitPolicy(args[1:], out, errw)
 	case "version", "--version":
 		fmt.Fprintln(out, "oppacrypt-cli", version)
 		return exitOK
@@ -116,6 +147,19 @@ func parse(fs *flag.FlagSet, args []string) ([]string, error) {
 		pos = append(pos, args[0])
 		args = args[1:]
 	}
+}
+
+func cmdPolkitPolicy(args []string, out, errw io.Writer) int {
+	if len(args) != 0 {
+		fmt.Fprint(errw, usage)
+		return exitUsage
+	}
+	_, err := out.Write(embeddedPolkitPolicy)
+	if err != nil {
+		fmt.Fprintln(errw, "oppacrypt-cli:", err)
+		return exitError
+	}
+	return exitOK
 }
 
 func cmdInfo(args []string, out, errw io.Writer) int {
@@ -197,6 +241,16 @@ func cmdCreate(args []string, out, errw io.Writer) int {
 		fmt.Fprintf(errw, "oppacrypt-cli: invalid --fs %q\n", *fsType)
 		return exitUsage
 	}
+	if os.Geteuid() == 0 {
+		own, err := invokingUserFn()
+		if err != nil {
+			fmt.Fprintln(errw, "oppacrypt-cli:", err)
+			return exitError
+		}
+		if own.Mode == session.CallerPkexec {
+			return cmdCreatePkexec(pos[0], size, *fsType, *pim, iters, *dry, *pwfd, own, out, errw)
+		}
+	}
 	l, err := volume.CheckCreate(pos[0], size)
 	if err != nil {
 		fmt.Fprintln(errw, "oppacrypt-cli:", err)
@@ -235,7 +289,7 @@ func cmdCreate(args []string, out, errw io.Writer) int {
 		// Under sudo the file was created by root; hand it to the user.
 		// Chown the re-opened file, never the path: in a writable directory
 		// the path could have been swapped for a symlink since Create.
-		own, err := session.InvokingUser()
+		own, err := invokingUserFn()
 		cf, cerr := openCreated(pos[0], l.Size)
 		if err == nil && cerr != nil {
 			err = cerr
@@ -261,6 +315,79 @@ func cmdCreate(args []string, out, errw io.Writer) int {
 		fmt.Fprintln(out, "The vault has no filesystem.")
 	} else {
 		fmt.Fprintf(out, "Formatted as %s.\n", *fsType)
+	}
+	return exitOK
+}
+
+func cmdCreatePkexec(vaultPath string, size int64, fsType string, pim, iters int, dry bool, pwfd int, own session.Owner, out, errw io.Writer) int {
+	if !filepath.IsAbs(vaultPath) {
+		fmt.Fprintf(errw, "oppacrypt-cli: vault path %q must be absolute under pkexec\n", vaultPath)
+		return exitError
+	}
+	l, err := session.CheckCreateForCaller(vaultPath, size, own)
+	if err != nil {
+		fmt.Fprintln(errw, "oppacrypt-cli:", err)
+		return exitError
+	}
+	if dry {
+		fmt.Fprintf(out, "Filesystem:   %s\n", fsType)
+		fmt.Fprintf(out, "Dry run, nothing written.\n")
+		fmt.Fprintf(out, "Would create: %s\n", vaultPath)
+		fmt.Fprintf(out, "Size:         %d bytes (%.1f MiB), usable data area %d bytes\n", l.Size, float64(l.Size)/(1<<20), l.DataSize)
+		fmt.Fprintf(out, "Encryption:   AES-256-XTS, PBKDF2-SHA512 with %d iterations\n", iters)
+		return exitOK
+	}
+	pw, err := readPassword(pwfd, true)
+	if err != nil {
+		fmt.Fprintln(errw, "oppacrypt-cli:", err)
+		return exitError
+	}
+	defer clear(pw)
+
+	vf, l, removeCreated, closeParent, err := session.CreateVaultForCaller(vaultPath, size, own)
+	if err != nil {
+		fmt.Fprintln(errw, "oppacrypt-cli:", err)
+		return exitError
+	}
+	fail := func(msg string, err error) int {
+		_ = vf.Close()
+		removeCreated()
+		if err != nil {
+			fmt.Fprintf(errw, "oppacrypt-cli: %s: %v\n", msg, err)
+		} else {
+			fmt.Fprintf(errw, "oppacrypt-cli: %s\n", msg)
+		}
+		return exitError
+	}
+	if err := volume.CreateOnFile(vf, l, pw, pim); err != nil {
+		return fail("create failed, vault removed", err)
+	}
+	r, err := volume.VerifyFile(vf, l, pw, pim)
+	if err != nil || r.Primary.Err != nil || r.Backup.Err != nil {
+		if r != nil {
+			r.Wipe()
+		}
+		return fail("the vault was written but did not verify; removed "+vaultPath, err)
+	}
+	defer r.Wipe()
+
+	if fsType != "none" {
+		if err := session.FormatFD(vf, vaultPath, r.Primary.Header, r.Layout, fsType, own); err != nil {
+			return fail("create failed, vault removed", err)
+		}
+	}
+	if err := vf.Close(); err != nil {
+		removeCreated()
+		fmt.Fprintln(errw, "oppacrypt-cli: create failed, vault removed:", err)
+		return exitError
+	}
+	closeParent()
+
+	fmt.Fprintf(out, "Created %s: %d bytes, usable data area %d bytes. Both headers verified.\n", vaultPath, l.Size, l.DataSize)
+	if fsType == "none" {
+		fmt.Fprintln(out, "The vault has no filesystem.")
+	} else {
+		fmt.Fprintf(out, "Formatted as %s.\n", fsType)
 	}
 	return exitOK
 }
@@ -522,6 +649,26 @@ func checkPasswordFD(fd int) error {
 	return errors.New(hint)
 }
 
+// fdReader reads directly from a caller-supplied file descriptor without
+// wrapping it in os.File (whose GC finalizer would close the borrowed fd).
+type fdReader int
+
+func (r fdReader) Read(p []byte) (int, error) {
+	for {
+		n, err := syscall.Read(int(r), p)
+		if errors.Is(err, syscall.EINTR) {
+			continue
+		}
+		if err != nil {
+			return 0, err
+		}
+		if n == 0 {
+			return 0, io.EOF
+		}
+		return n, nil
+	}
+}
+
 // readPassword reads the password from fd, or prompts on the terminal with
 // echo off when fd is negative, twice if confirm is set. It is never taken from the command line or
 // the environment.
@@ -530,8 +677,7 @@ func readPassword(fd int, confirm bool) ([]byte, error) {
 		if err := checkPasswordFD(fd); err != nil {
 			return nil, err
 		}
-		f := os.NewFile(uintptr(fd), "password-fd")
-		b, err := io.ReadAll(io.LimitReader(f, kdf.MaxPasswordLen+2))
+		b, err := io.ReadAll(io.LimitReader(fdReader(fd), kdf.MaxPasswordLen+2))
 		defer clear(b)
 		if err != nil {
 			return nil, fmt.Errorf("reading password from fd %d: %w", fd, err)
@@ -582,8 +728,7 @@ func readPasswordPair(fd int) ([]byte, []byte, error) {
 	if err := checkPasswordFD(fd); err != nil {
 		return nil, nil, err
 	}
-	f := os.NewFile(uintptr(fd), "password-fd")
-	b, err := io.ReadAll(io.LimitReader(f, 2*kdf.MaxPasswordLen+6))
+	b, err := io.ReadAll(io.LimitReader(fdReader(fd), 2*kdf.MaxPasswordLen+6))
 	defer clear(b)
 	if err != nil {
 		return nil, nil, fmt.Errorf("reading passwords from fd %d: %w", fd, err)

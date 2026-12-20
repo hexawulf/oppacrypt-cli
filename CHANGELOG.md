@@ -10,6 +10,54 @@ version as the GitHub release notes.
 
 ## [Unreleased]
 
+## [0.6.0] - 2026-12-20
+
+Desktop polkit (`pkexec`) support and machine-readable JSON status. The vault
+format, exit codes, and `sudo` / direct-root behaviour are unchanged.
+
+### Added
+- `InvokingUser()` now recognizes `PKEXEC_UID` alongside `SUDO_UID` when
+  running as root, records how the caller entered (`direct`, `sudo`,
+  `pkexec`), and refuses ambiguous or malformed UID environment variables.
+- Runtime state files under `/run/oppacrypt/<name>.json` now record the
+  owner's `uid`. Existing v0.5.0 state files without `uid` remain readable,
+  while `pkexec` `close` refuses them and prints the `sudo` command.
+- `status --json [<vault>...]` outputs a rootless, schema-versioned JSON
+  object (`schema: 1`) listing live open vaults (with `uid`) and per-path
+  states (`closed`, `open`, `open-elsewhere`, `missing`, `unreadable`).
+  Plain `status` and `status --quiet` remain byte-identical to v0.5.0.
+- `polkit-policy` prints the embedded polkit XML policy (`open` and `create`
+  require `auth_admin`; `close` allows `yes` in an active local session).
+- `install.sh` gained opt-in `OPPACRYPT_POLKIT=1` (off by default, requires
+  the default `/usr/local/bin` directory, shown by `--dry-run`) to install
+  the policy to `/usr/local/share/polkit-1/actions/dev.0xwulf.oppacrypt.policy`
+  as `root:root` mode `0644`.
+
+### Security
+- Strict `pkexec` mode: restricts subcommands to `open`, `close` and
+  `create`; requires absolute vault paths and disallows custom mountpoints;
+  opens/creates vault files, parent directories and `~/Oppacrypt/<name>`
+  under the caller's `fsuid`/`fsgid`/groups on an isolated OS thread with
+  symlink rejection (`RESOLVE_NO_SYMLINKS` / `O_NOFOLLOW`); attaches the
+  checked file descriptor directly via `LOOP_SET_FD` ioctl; mounts directly
+  onto `/proc/self/fd/<fd>` with pre/post `readlink` verification.
+- `close` under `pkexec` works only on vaults recorded for the calling `uid`.
+  It finds the mount by device, unmounts through a directory descriptor
+  without following symlinks, and leaves a loop device alone that no longer
+  serves the vault. Swapping `~/Oppacrypt` for a symlink while `close` runs
+  cannot make it unmount anything else.
+- `OPPACRYPT_POLKIT=1` refuses when `/usr/local/bin`, or a directory above it,
+  can be changed by anyone but root: the policy lets `close` run as root
+  without a password, so a replaceable binary would be a root shell.
+- Documented the `pkexec` threat model in `SECURITY.md` and desktop setup in
+  `docs/GUIDE.md`.
+
+### Fixed
+- Reading passwords from `--password-fd` now reads directly from the
+  supplied file descriptor instead of wrapping it in `os.NewFile`, preventing
+  Go GC finalizers from closing caller-owned descriptors during in-process
+  test runs.
+
 ## [0.5.0] - 2026-12-20
 
 **IronyKeys is now oppacrypt-cli.** The vault format, the options and the exit

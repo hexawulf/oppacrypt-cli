@@ -8,7 +8,7 @@
 #                attestation (opt-in), and installs it root-owned into
 #                /usr/local/bin. Downloads run as you; only the final copy
 #                uses sudo.
-# Date modified: 2026-12-07
+# Date modified: 2026-12-20
 #
 # Usage:
 #   curl -fsSL https://raw.githubusercontent.com/hexawulf/oppacrypt-cli/main/install.sh | sh
@@ -22,6 +22,7 @@
 #
 # Environment:
 #   OPPACRYPT_VERIFY_ATTESTATION=1   also require `gh attestation verify` to pass
+#   OPPACRYPT_POLKIT=1               also install the polkit policy to /usr/local/share/polkit-1/actions/
 #   NO_COLOR=1                       plain output
 #
 # POSIX sh on purpose (dash, busybox ash, bash, zsh). Everything runs inside
@@ -32,6 +33,8 @@ set -eu
 REPO="hexawulf/oppacrypt-cli"
 DEFAULT_BASE="https://github.com/${REPO}/releases"
 DEFAULT_DIR="/usr/local/bin"
+POLKIT_DIR="/usr/local/share/polkit-1/actions"
+POLKIT_FILE="dev.0xwulf.oppacrypt.policy"
 
 if [ -t 1 ] && [ -z "${NO_COLOR:-}" ] && [ "${TERM:-}" != "dumb" ]; then
 	C_OK="$(printf '\033[32m')"
@@ -70,6 +73,7 @@ Options:
 
 Environment:
   OPPACRYPT_VERIFY_ATTESTATION=1   also require 'gh attestation verify' to pass
+  OPPACRYPT_POLKIT=1               also install the polkit policy (requires default ${DEFAULT_DIR})
   NO_COLOR=1                       plain output
 
 The binary is installed root-owned. If you are not root, the final copy
@@ -144,6 +148,22 @@ find_tool() {
 	return 1
 }
 
+# root_only DIR: true if DIR and every parent belong to root and nobody else
+# can write to them.
+root_only() {
+	p="$1"
+	while :; do
+		# shellcheck disable=SC2012 # one directory, and stat(1) is not POSIX
+		meta="$(ls -ldn "$p" 2>/dev/null | awk '{ print $1, $3 }')"
+		[ "${meta#* }" = 0 ] || return 1
+		case "${meta%% *}" in
+		?????w* | ????????w*) return 1 ;;
+		esac
+		[ "$p" != / ] || return 0
+		p="$(dirname "$p")"
+	done
+}
+
 check_runtime_tools() {
 	missing=""
 	for t in losetup dmsetup blkid mount umount; do
@@ -216,12 +236,23 @@ main() {
 	dir="${dir%/}"
 	[ -n "$dir" ] || die "--dir / is not allowed"
 
+	install_polkit="${OPPACRYPT_POLKIT:-0}"
+	if [ "$install_polkit" = 1 ] && [ "$dir" != "$DEFAULT_DIR" ]; then
+		die "OPPACRYPT_POLKIT=1 requires --dir ${DEFAULT_DIR} (the policy hardcodes ${DEFAULT_DIR}/oppacrypt-cli; got ${dir})"
+	fi
+
+	# Tests only: install below this directory instead of /.
+	root="${OPPACRYPT_ROOT:-}"
+	root="${root%/}"
+	target_dir="${root}${dir}"
+	target_polkit_dir="${root}${POLKIT_DIR}"
+
 	asset="oppacrypt-cli-linux-${arch}"
 	url="${base}/v${version}/${asset}"
 	sums_url="${base}/v${version}/SHA256SUMS"
 
 	# Root is needed only to write into the install directory.
-	parent="$dir"
+	parent="$target_dir"
 	while [ ! -d "$parent" ]; do parent="$(dirname "$parent")"; done
 	sudo=""
 	if [ "$(id -u)" != 0 ] && [ ! -w "$parent" ]; then
@@ -229,9 +260,27 @@ main() {
 		sudo="sudo"
 	fi
 
+	polkit_sudo=""
+	if [ "$install_polkit" = 1 ]; then
+		# The policy lets an active session run "oppacrypt-cli close" as root
+		# without a password. Whoever can replace the binary would be root.
+		if [ -z "$root" ] && ! root_only "$parent"; then
+			die "OPPACRYPT_POLKIT=1 refused: ${parent} or a directory above it can be changed by someone other than root, who could then replace a program that polkit runs as root without a password. Fix it first, e.g.: sudo chown root:root ${parent} && sudo chmod 755 ${parent}"
+		fi
+		pparent="$target_polkit_dir"
+		while [ ! -d "$pparent" ]; do pparent="$(dirname "$pparent")"; done
+		if [ "$(id -u)" != 0 ] && [ ! -w "$pparent" ]; then
+			have sudo || die "${POLKIT_DIR} needs root and sudo is not installed"
+			polkit_sudo="sudo"
+		fi
+	fi
+
 	info "oppacrypt-cli v${version} for linux-${arch}"
 	info "Binary:      ${url}"
 	info "Install to:  ${dir}/oppacrypt-cli${sudo:+ (via sudo)}"
+	if [ "$install_polkit" = 1 ]; then
+		info "Polkit:      ${POLKIT_DIR}/${POLKIT_FILE}${polkit_sudo:+ (via sudo)}"
+	fi
 	if [ "$dry_run" = 1 ]; then
 		ok "Dry run: nothing downloaded or installed"
 		exit 0
@@ -261,18 +310,24 @@ main() {
 	[ "$reported" = "oppacrypt-cli ${version}" ] ||
 		die "the downloaded binary reports '${reported}', expected 'oppacrypt-cli ${version}'"
 
+	if [ "$install_polkit" = 1 ]; then
+		"$tmp/$asset" polkit-policy >"$tmp/$POLKIT_FILE" 2>/dev/null ||
+			die "the downloaded binary does not support 'polkit-policy' (requires v0.6.0 or newer)"
+		[ -s "$tmp/$POLKIT_FILE" ] || die "polkit-policy produced empty output"
+	fi
+
 	old=""
-	if [ -x "$dir/oppacrypt-cli" ]; then
-		old="$("$dir/oppacrypt-cli" version 2>/dev/null | head -n 1 | awk '{print $2}' || true)"
+	if [ -x "$target_dir/oppacrypt-cli" ]; then
+		old="$("$target_dir/oppacrypt-cli" version 2>/dev/null | head -n 1 | awk '{print $2}' || true)"
 	fi
 
 	[ -z "$sudo" ] || info "Installing into ${dir} needs root: running sudo"
-	$sudo mkdir -p "$dir" || die "cannot create ${dir}"
+	$sudo mkdir -p "$target_dir" || die "cannot create ${target_dir}"
 	# Same-directory temp file + rename: a running oppacrypt-cli is never half-replaced.
-	$sudo install -m 0755 "$tmp/$asset" "$dir/.oppacrypt-cli.tmp.$$" || die "cannot write to ${dir}"
-	$sudo mv -f "$dir/.oppacrypt-cli.tmp.$$" "$dir/oppacrypt-cli" || {
-		$sudo rm -f "$dir/.oppacrypt-cli.tmp.$$"
-		die "cannot replace ${dir}/oppacrypt-cli"
+	$sudo install -m 0755 "$tmp/$asset" "$target_dir/.oppacrypt-cli.tmp.$$" || die "cannot write to ${target_dir}"
+	$sudo mv -f "$target_dir/.oppacrypt-cli.tmp.$$" "$target_dir/oppacrypt-cli" || {
+		$sudo rm -f "$target_dir/.oppacrypt-cli.tmp.$$"
+		die "cannot replace ${target_dir}/oppacrypt-cli"
 	}
 
 	if [ -n "$old" ] && [ "$old" != "$version" ]; then
@@ -281,8 +336,25 @@ main() {
 		ok "Installed oppacrypt-cli ${version}: ${dir}/oppacrypt-cli"
 	fi
 
+	if [ "$install_polkit" = 1 ]; then
+		[ -z "$polkit_sudo" ] || info "Installing polkit policy into ${POLKIT_DIR} needs root: running sudo"
+		$polkit_sudo mkdir -p "$target_polkit_dir" || die "cannot create ${target_polkit_dir}"
+		if [ "$(id -u)" = 0 ] || [ -n "$polkit_sudo" ]; then
+			$polkit_sudo install -o root -g root -m 0644 "$tmp/$POLKIT_FILE" "$target_polkit_dir/.${POLKIT_FILE}.tmp.$$" ||
+				die "cannot write to ${target_polkit_dir}"
+		else
+			install -m 0644 "$tmp/$POLKIT_FILE" "$target_polkit_dir/.${POLKIT_FILE}.tmp.$$" ||
+				die "cannot write to ${target_polkit_dir}"
+		fi
+		$polkit_sudo mv -f "$target_polkit_dir/.${POLKIT_FILE}.tmp.$$" "$target_polkit_dir/$POLKIT_FILE" || {
+			$polkit_sudo rm -f "$target_polkit_dir/.${POLKIT_FILE}.tmp.$$"
+			die "cannot replace ${target_polkit_dir}/${POLKIT_FILE}"
+		}
+		ok "Installed polkit policy: ${POLKIT_DIR}/${POLKIT_FILE}"
+	fi
+
 	# A binary that root runs must not be replaceable by an unprivileged user.
-	if [ "$(id -u)" != 0 ] && [ -w "$dir" ]; then
+	if [ -z "$root" ] && [ "$(id -u)" != 0 ] && [ -w "$dir" ]; then
 		warn "${dir} is writable by you, so any program running as you can replace a"
 		if [ "$dir" = "$DEFAULT_DIR" ]; then
 			warn "binary that you later run with sudo. Prefer a directory only root can write, e.g. --dir /usr/local/sbin."
@@ -301,11 +373,15 @@ main() {
 	check_runtime_tools
 
 	rm_prefix="sudo "
-	[ "$(id -u)" != 0 ] && [ -w "$dir" ] && rm_prefix=""
+	[ -z "$root" ] && [ "$(id -u)" != 0 ] && [ -w "$dir" ] && rm_prefix=""
 	say ""
 	say "Try it:       oppacrypt-cli version"
 	say "Quick start:  https://github.com/${REPO}#-quick-start"
-	say "Uninstall:    ${rm_prefix}rm ${dir}/oppacrypt-cli"
+	if [ "$install_polkit" = 1 ]; then
+		say "Uninstall:    ${rm_prefix}rm ${dir}/oppacrypt-cli ${POLKIT_DIR}/${POLKIT_FILE}"
+	else
+		say "Uninstall:    ${rm_prefix}rm ${dir}/oppacrypt-cli"
+	fi
 }
 
 main "$@"

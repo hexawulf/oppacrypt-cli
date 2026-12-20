@@ -37,7 +37,7 @@ uses `sudo` only for the final copy. Run the same line again to upgrade.
 | Variant | Command |
 |---|---|
 | See the plan, change nothing | `curl -fsSL …/install.sh \| sh -s -- --dry-run` |
-| A specific version | `curl -fsSL …/install.sh \| sh -s -- --version 0.5.0` |
+| A specific version | `curl -fsSL …/install.sh \| sh -s -- --version 0.6.0` |
 | Also check the build attestation (needs `gh`) | `curl -fsSL …/install.sh \| OPPACRYPT_VERIFY_ATTESTATION=1 sh` |
 | Read it before you run it | `curl -fsSLO …/install.sh && less install.sh && sh install.sh` |
 
@@ -122,4 +122,4 @@ No independent human has audited this code. Keep a second copy of anything you c
 
 MIT licence. oppacrypt-cli is independent: it is not affiliated with VeraCrypt or IDRIX, and it contains no VeraCrypt or TrueCrypt code.
 
-**oppacrypt-cli `0.5.0`** · Erling Wulf Weinreich (0xWulf) · dev@0xwulf.dev · [releases](https://github.com/hexawulf/oppacrypt-cli/releases)
+**oppacrypt-cli `0.6.0`** · Erling Wulf Weinreich (0xWulf) · dev@0xwulf.dev · [releases](https://github.com/hexawulf/oppacrypt-cli/releases)
