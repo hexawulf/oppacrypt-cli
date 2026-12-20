@@ -439,8 +439,12 @@ func mountOnFD(dev string, mpFD int, expectedMP, fs string, readOnly bool, own O
 		flags |= unix.MS_RDONLY
 	}
 	var data string
-	if fs == "exfat" {
+	switch fs {
+	case "exfat":
 		data = fmt.Sprintf("uid=%d,gid=%d,umask=077", own.UID, own.GID)
+	case "ext4":
+		// Otherwise the superblock decides, and it can ask for a kernel panic.
+		data = "errors=remount-ro"
 	}
 	if err := unix.Mount(dev, fdPath, fs, flags, data); err != nil {
 		return fmt.Errorf("mount %s on %s: %w", dev, expectedMP, err)

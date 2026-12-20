@@ -10,6 +10,29 @@ version as the GitHub release notes.
 
 ## [Unreleased]
 
+## [0.6.1] - 2026-12-20
+
+Fixes from a security audit of 0.6.0. The audit found no way to become root or
+to reach another user's vault.
+
+### Fixed
+- Ctrl-C during `create` or `open` could leave the decrypted device behind
+  without a record, and `status` said that no vault was open.
+- A vault could be opened a second time through a hard link. Two writable
+  devices over one file can destroy its data.
+- With a strict umask such as `077`, `sudo oppacrypt-cli open` hid the state
+  directory: `status` without root, and the desktop plugin, saw no open vault.
+- `status` reports an error when it cannot read the state directory, instead of
+  saying that nothing is open.
+
+### Security
+- `ext4` vaults are mounted with `errors=remount-ro`. Before, the vault itself
+  chose how the kernel reacts to errors, and one choice is a kernel panic.
+- `losetup`, `dmsetup`, `mount` and the other system programs are started only
+  from `/usr/sbin`, `/usr/bin`, `/sbin` and `/bin`. Before, the search used the
+  caller's `PATH`. `pkexec` and most `sudo` setups replace that `PATH` anyway.
+- A vault can no longer share its device name with a running `create`.
+
 ## [0.6.0] - 2026-12-20
 
 Desktop polkit (`pkexec`) support and machine-readable JSON status. The vault

@@ -190,7 +190,7 @@ open.
 ### 4.3 Mount defaults
 - Mountpoint: `/home/<user>/Oppacrypt/<name>` unless given.
 - Options: `nodev,nosuid,noexec`; for exFAT also `uid`, `gid` of the invoking
-  user and `umask=077`.
+  user and `umask=077`, for ext4 also `errors=remount-ro`.
 - An existing mountpoint must be an empty directory with nothing mounted on
   it. A mountpoint that `open` created is removed again by `close`.
 - Runtime state in `/run/oppacrypt/<name>.json` (loop device, mapping,
@@ -199,7 +199,7 @@ open.
   but `pkexec` `close` refuses them and directs the caller to `sudo`.
 - `status --json [<vault>...]` outputs a single JSON object (schema version 1)
   and exits 0 whenever the query succeeds:
-  `{"schema":1,"version":"0.6.0","open":[...],"vaults":[{"path":...,"state":"closed|open|open-elsewhere|missing|unreadable","name":...}]}`.
+  `{"schema":1,"version":"0.6.1","open":[...],"vaults":[{"path":...,"state":"closed|open|open-elsewhere|missing|unreadable","name":...}]}`.
   `open` contains every live recorded vault (including `uid`). Plain `status`
   and `status --quiet` remain unchanged.
 - "Open" is detected from the kernel: a vault is open if any loop device is

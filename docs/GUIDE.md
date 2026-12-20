@@ -48,7 +48,7 @@ Nothing is written before step 6, so a failed check leaves your system as it was
 Pass options after `sh -s --`:
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/hexawulf/oppacrypt-cli/main/install.sh | sh -s -- --version 0.6.0 --dry-run
+curl -fsSL https://raw.githubusercontent.com/hexawulf/oppacrypt-cli/main/install.sh | sh -s -- --version 0.6.1 --dry-run
 ```
 
 | Option | Environment | Default | Does |
@@ -239,9 +239,10 @@ Checks the password, attaches the file to a loop device, creates the `dm-crypt` 
 
 Details:
 
-- Mount options are `nodev,nosuid,noexec`. For `exFAT`, files belong to the user who ran `sudo`, with `umask=077`.
+- Mount options are `nodev,nosuid,noexec`. For `exFAT`, files belong to the user who ran `sudo`, with `umask=077`. `ext4` is always mounted with `errors=remount-ro`, whatever the vault asks for.
 - An existing mountpoint must be an empty directory with nothing mounted on it. A mountpoint that `open` creates is removed again by `close`.
-- If any step fails, the steps already taken are undone. Nothing is left mapped or mounted.
+- If any step fails, the steps already taken are undone. Nothing is left mapped or mounted. Ctrl-C has no effect once the password is checked: the last steps take less than a second and always finish.
+- A vault that is already open is refused, also under another name of the same file (a hard link).
 - `open` checks the primary header first for speed. If the primary header is damaged, the backup header at the end of the file is used automatically and a warning is printed. Run `oppacrypt-cli header-restore` after closing the vault to repair the damaged header in place.
 
 ### `close`

@@ -122,6 +122,7 @@ func cmdOpen(args []string, out, errw io.Writer) int {
 		fmt.Fprintln(errw, "oppacrypt-cli: warning: the primary header is damaged; opening with the backup header. Run 'oppacrypt-cli header-restore' after closing to repair it.")
 	}
 
+	holdSignals()
 	st, err := session.Open(session.OpenOptions{
 		Vault: vault, VaultFile: vaultFile, Name: *name, Mountpoint: mountpoint, ReadOnly: *ro,
 		Header: h, Layout: r.Layout, Owner: own,
@@ -162,6 +163,7 @@ func cmdClose(args []string, out, errw io.Writer) int {
 		fmt.Fprintln(errw, "oppacrypt-cli:", err)
 		return exitError
 	}
+	holdSignals()
 	st, err := session.CloseFor(pos[0], own)
 	switch {
 	case errors.Is(err, session.ErrNotOpen):
