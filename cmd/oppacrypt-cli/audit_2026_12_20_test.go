@@ -67,8 +67,11 @@ func TestCtrlCLeavesNoMapping(t *testing.T) {
 		m, _ := filepath.Glob(fmt.Sprintf("/dev/mapper/oppacrypt-*format-%d", cmd.Process.Pid))
 		return strings.Join(m, " ")
 	}
-	done := make(chan error, 1)
-	go func() { done <- cmd.Wait() }()
+	done := make(chan struct{})
+	go func() {
+		_ = cmd.Wait() // it may end by the signal
+		close(done)
+	}()
 	seen := false
 	for deadline := time.Now().Add(30 * time.Second); !seen && time.Now().Before(deadline); {
 		seen = mapping() != ""
