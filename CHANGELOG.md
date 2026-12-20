@@ -14,7 +14,7 @@ version as the GitHub release notes.
 - `open`, `close` and `create` work through `pkexec` of polkit 128 again. That
   version also sets `SUDO_UID`, and oppacrypt-cli refused to run with "both
   SUDO_UID and PKEXEC_UID are set". It still refuses if the two differ.
-- The system password popup says which password it wants: the login (sudo)
+- The system password popup says which password it wants: the sudo
   password of the computer, not the vault password. In English, German and
   Traditional Chinese.
 - `install.sh` makes polkit read the policy after the first install. Before,

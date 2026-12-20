@@ -71,7 +71,7 @@ func TestPolkitPolicyXML(t *testing.T) {
 			allowAny:      "auth_admin",
 			allowInactive: "auth_admin",
 			allowActive:   "auth_admin",
-			message:       "Enter your computer's login (sudo) password, not the vault password, to open the vault",
+			message:       "Enter your computer's sudo password here to approve opening the vault",
 		},
 		{
 			id:            "dev.0xwulf.oppacrypt.close",
@@ -79,7 +79,7 @@ func TestPolkitPolicyXML(t *testing.T) {
 			allowAny:      "auth_admin",
 			allowInactive: "auth_admin",
 			allowActive:   "yes",
-			message:       "Enter your computer's login (sudo) password, not the vault password, to close the vault",
+			message:       "Enter your computer's sudo password here to approve closing the vault",
 		},
 		{
 			id:            "dev.0xwulf.oppacrypt.create",
@@ -87,7 +87,7 @@ func TestPolkitPolicyXML(t *testing.T) {
 			allowAny:      "auth_admin",
 			allowInactive: "auth_admin",
 			allowActive:   "auth_admin",
-			message:       "Enter your computer's login (sudo) password, not the vault password, to create the vault",
+			message:       "Enter your computer's sudo password here to approve creating the vault",
 		},
 	}
 

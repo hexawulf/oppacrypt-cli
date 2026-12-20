@@ -15,9 +15,9 @@
 
   <action id="dev.0xwulf.oppacrypt.open">
     <description>Open an encrypted vault</description>
-    <message>Enter your computer's login (sudo) password, not the vault password, to open the vault</message>
-    <message xml:lang="de">Gib das Anmeldepasswort (sudo) deines Computers ein, nicht das Tresorpasswort, um den Tresor zu öffnen</message>
-    <message xml:lang="zh_TW">請輸入這台電腦的登入（sudo）密碼以開啟保險庫，不是保險庫密碼</message>
+    <message>Enter your computer's sudo password here to approve opening the vault</message>
+    <message xml:lang="de">Gib hier das sudo-Passwort deines Computers ein, um das Öffnen des Tresors zu genehmigen</message>
+    <message xml:lang="zh_TW">請在此輸入這台電腦的 sudo 密碼，以核准開啟保險庫</message>
     <defaults>
       <allow_any>auth_admin</allow_any>
       <allow_inactive>auth_admin</allow_inactive>
@@ -29,9 +29,9 @@
 
   <action id="dev.0xwulf.oppacrypt.close">
     <description>Close an encrypted vault</description>
-    <message>Enter your computer's login (sudo) password, not the vault password, to close the vault</message>
-    <message xml:lang="de">Gib das Anmeldepasswort (sudo) deines Computers ein, nicht das Tresorpasswort, um den Tresor zu schließen</message>
-    <message xml:lang="zh_TW">請輸入這台電腦的登入（sudo）密碼以關閉保險庫，不是保險庫密碼</message>
+    <message>Enter your computer's sudo password here to approve closing the vault</message>
+    <message xml:lang="de">Gib hier das sudo-Passwort deines Computers ein, um das Schließen des Tresors zu genehmigen</message>
+    <message xml:lang="zh_TW">請在此輸入這台電腦的 sudo 密碼，以核准關閉保險庫</message>
     <defaults>
       <allow_any>auth_admin</allow_any>
       <allow_inactive>auth_admin</allow_inactive>
@@ -43,9 +43,9 @@
 
   <action id="dev.0xwulf.oppacrypt.create">
     <description>Create an encrypted vault</description>
-    <message>Enter your computer's login (sudo) password, not the vault password, to create the vault</message>
-    <message xml:lang="de">Gib das Anmeldepasswort (sudo) deines Computers ein, nicht das Tresorpasswort, um den Tresor zu erstellen</message>
-    <message xml:lang="zh_TW">請輸入這台電腦的登入（sudo）密碼以建立保險庫，不是保險庫密碼</message>
+    <message>Enter your computer's sudo password here to approve creating the vault</message>
+    <message xml:lang="de">Gib hier das sudo-Passwort deines Computers ein, um das Erstellen des Tresors zu genehmigen</message>
+    <message xml:lang="zh_TW">請在此輸入這台電腦的 sudo 密碼，以核准建立保險庫</message>
     <defaults>
       <allow_any>auth_admin</allow_any>
       <allow_inactive>auth_admin</allow_inactive>
