@@ -6,6 +6,8 @@
   open and create always ask for admin authentication (auth_admin).
   close is allowed without a prompt in an active local session (yes), so
   locking vaults on screen lock or from the panel stays frictionless.
+  The messages name the password on purpose: people type the vault password
+  into this popup otherwise.
 -->
 <policyconfig>
   <vendor>0xWulf</vendor>
@@ -13,7 +15,9 @@
 
   <action id="dev.0xwulf.oppacrypt.open">
     <description>Open an encrypted vault</description>
-    <message>Open an encrypted vault</message>
+    <message>Enter your computer's login (sudo) password, not the vault password, to open the vault</message>
+    <message xml:lang="de">Gib das Anmeldepasswort (sudo) deines Computers ein, nicht das Tresorpasswort, um den Tresor zu öffnen</message>
+    <message xml:lang="zh_TW">請輸入這台電腦的登入（sudo）密碼以開啟保險庫，不是保險庫密碼</message>
     <defaults>
       <allow_any>auth_admin</allow_any>
       <allow_inactive>auth_admin</allow_inactive>
@@ -25,7 +29,9 @@
 
   <action id="dev.0xwulf.oppacrypt.close">
     <description>Close an encrypted vault</description>
-    <message>Close an encrypted vault</message>
+    <message>Enter your computer's login (sudo) password, not the vault password, to close the vault</message>
+    <message xml:lang="de">Gib das Anmeldepasswort (sudo) deines Computers ein, nicht das Tresorpasswort, um den Tresor zu schließen</message>
+    <message xml:lang="zh_TW">請輸入這台電腦的登入（sudo）密碼以關閉保險庫，不是保險庫密碼</message>
     <defaults>
       <allow_any>auth_admin</allow_any>
       <allow_inactive>auth_admin</allow_inactive>
@@ -37,7 +43,9 @@
 
   <action id="dev.0xwulf.oppacrypt.create">
     <description>Create an encrypted vault</description>
-    <message>Create an encrypted vault</message>
+    <message>Enter your computer's login (sudo) password, not the vault password, to create the vault</message>
+    <message xml:lang="de">Gib das Anmeldepasswort (sudo) deines Computers ein, nicht das Tresorpasswort, um den Tresor zu erstellen</message>
+    <message xml:lang="zh_TW">請輸入這台電腦的登入（sudo）密碼以建立保險庫，不是保險庫密碼</message>
     <defaults>
       <allow_any>auth_admin</allow_any>
       <allow_inactive>auth_admin</allow_inactive>

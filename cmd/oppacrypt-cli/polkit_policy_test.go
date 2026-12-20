@@ -17,9 +17,14 @@ type xmlPolicyConfig struct {
 type xmlAction struct {
 	ID          string          `xml:"id,attr"`
 	Description string          `xml:"description"`
-	Message     string          `xml:"message"`
+	Messages    []xmlMessage    `xml:"message"`
 	Defaults    xmlDefaults     `xml:"defaults"`
 	Annotations []xmlAnnotation `xml:"annotate"`
+}
+
+type xmlMessage struct {
+	Lang string `xml:"lang,attr"`
+	Text string `xml:",chardata"`
 }
 
 type xmlDefaults struct {
@@ -66,7 +71,7 @@ func TestPolkitPolicyXML(t *testing.T) {
 			allowAny:      "auth_admin",
 			allowInactive: "auth_admin",
 			allowActive:   "auth_admin",
-			message:       "Open an encrypted vault",
+			message:       "Enter your computer's login (sudo) password, not the vault password, to open the vault",
 		},
 		{
 			id:            "dev.0xwulf.oppacrypt.close",
@@ -74,7 +79,7 @@ func TestPolkitPolicyXML(t *testing.T) {
 			allowAny:      "auth_admin",
 			allowInactive: "auth_admin",
 			allowActive:   "yes",
-			message:       "Close an encrypted vault",
+			message:       "Enter your computer's login (sudo) password, not the vault password, to close the vault",
 		},
 		{
 			id:            "dev.0xwulf.oppacrypt.create",
@@ -82,7 +87,7 @@ func TestPolkitPolicyXML(t *testing.T) {
 			allowAny:      "auth_admin",
 			allowInactive: "auth_admin",
 			allowActive:   "auth_admin",
-			message:       "Create an encrypted vault",
+			message:       "Enter your computer's login (sudo) password, not the vault password, to create the vault",
 		},
 	}
 
@@ -91,8 +96,21 @@ func TestPolkitPolicyXML(t *testing.T) {
 		if a.ID != w.id {
 			t.Errorf("action[%d].id = %q, want %q", i, a.ID, w.id)
 		}
-		if strings.TrimSpace(a.Message) != w.message {
-			t.Errorf("action[%s].message = %q, want %q", a.ID, a.Message, w.message)
+		// The password popup shows this text. Desktops may give it a single line.
+		byLang := map[string]string{}
+		for _, m := range a.Messages {
+			byLang[m.Lang] = m.Text
+			if n := len([]rune(m.Text)); n > 110 || strings.TrimSpace(m.Text) != m.Text {
+				t.Errorf("action[%s] message %q: %d characters or stray spaces", a.ID, m.Text, n)
+			}
+		}
+		if byLang[""] != w.message {
+			t.Errorf("action[%s].message = %q, want %q", a.ID, byLang[""], w.message)
+		}
+		for lang, word := range map[string]string{"": "sudo", "de": "sudo", "zh_TW": "sudo"} {
+			if !strings.Contains(byLang[lang], word) {
+				t.Errorf("action[%s] message for %q does not name the sudo password: %q", a.ID, lang, byLang[lang])
+			}
 		}
 		if strings.TrimSpace(a.Description) == "" {
 			t.Errorf("action[%s].description is empty", a.ID)
