@@ -2,12 +2,14 @@ package main
 
 import (
 	"bytes"
+	"encoding/json"
 	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 
+	"github.com/hexawulf/oppacrypt-cli/internal/session"
 	"github.com/hexawulf/oppacrypt-cli/internal/volume"
 )
 
@@ -191,5 +193,82 @@ func TestPasswdAndHeaderRestoreCLI(t *testing.T) {
 	}
 	if rc, _, _ := runWithFD(t, "pass2\n", "verify", vault, "--pim", "2"); rc != exitOK {
 		t.Fatalf("verify after backup restore: rc=%d, want 0", rc)
+	}
+}
+
+func TestStatusJSON(t *testing.T) {
+	oldStateDir := session.StateDir
+	session.StateDir = t.TempDir()
+	defer func() { session.StateDir = oldStateDir }()
+
+	dir := t.TempDir()
+	closedVault := filepath.Join(dir, "closed.vc")
+	if err := os.WriteFile(closedVault, make([]byte, 4<<20), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	missingVault := filepath.Join(dir, "missing.vc")
+	unreadableVault := filepath.Join(dir, "unreadable.vc")
+	if err := os.WriteFile(unreadableVault, make([]byte, 4<<20), 0o000); err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = os.Chmod(unreadableVault, 0o600) }()
+	dirNotFile := filepath.Join(dir, "subdir.vc")
+	if err := os.Mkdir(dirNotFile, 0o700); err != nil {
+		t.Fatal(err)
+	}
+
+	// --json and --quiet together is a usage error.
+	var out, errb bytes.Buffer
+	if rc := run([]string{"status", "--json", "--quiet", closedVault}, &out, &errb); rc != exitUsage {
+		t.Fatalf("status --json --quiet rc=%d, want %d", rc, exitUsage)
+	}
+
+	// Empty state, no vault args.
+	out.Reset()
+	errb.Reset()
+	if rc := run([]string{"status", "--json"}, &out, &errb); rc != exitOK {
+		t.Fatalf("status --json rc=%d err=%s", rc, errb.String())
+	}
+	var res struct {
+		Schema  int             `json:"schema"`
+		Version string          `json:"version"`
+		Open    []session.State `json:"open"`
+		Vaults  []struct {
+			Path  string `json:"path"`
+			State string `json:"state"`
+			Name  string `json:"name"`
+		} `json:"vaults"`
+	}
+	if err := json.Unmarshal(out.Bytes(), &res); err != nil {
+		t.Fatalf("unmarshal: %v\nout=%s", err, out.String())
+	}
+	if res.Schema != 1 || res.Version != version || res.Open == nil || len(res.Open) != 0 || res.Vaults == nil || len(res.Vaults) != 0 {
+		t.Fatalf("unexpected empty json: %+v (raw: %s)", res, out.String())
+	}
+
+	// Multiple vault paths: closed, missing, unreadable (or dir when root).
+	out.Reset()
+	errb.Reset()
+	rc := run([]string{"status", "--json", closedVault, missingVault, unreadableVault, dirNotFile}, &out, &errb)
+	if rc != exitOK {
+		t.Fatalf("status --json multi rc=%d err=%s", rc, errb.String())
+	}
+	if err := json.Unmarshal(out.Bytes(), &res); err != nil {
+		t.Fatalf("unmarshal multi: %v", err)
+	}
+	if len(res.Vaults) != 4 {
+		t.Fatalf("len(vaults) = %d, want 4", len(res.Vaults))
+	}
+	if res.Vaults[0].State != "closed" || res.Vaults[0].Name != "closed" {
+		t.Errorf("vault[0] = %+v, want closed", res.Vaults[0])
+	}
+	if res.Vaults[1].State != "missing" || res.Vaults[1].Name != "missing" {
+		t.Errorf("vault[1] = %+v, want missing", res.Vaults[1])
+	}
+	if os.Geteuid() != 0 && res.Vaults[2].State != "unreadable" {
+		t.Errorf("vault[2] = %+v, want unreadable", res.Vaults[2])
+	}
+	if res.Vaults[3].State != "unreadable" {
+		t.Errorf("vault[3] (dir) = %+v, want unreadable", res.Vaults[3])
 	}
 }
