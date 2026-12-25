@@ -9,24 +9,26 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"math"
 	"os"
 	"os/exec"
 	"os/user"
 	"path/filepath"
 	"regexp"
+	"sort"
 	"strconv"
 	"strings"
 	"time"
 
-	"github.com/hexawulf/ironykeys/internal/header"
-	"github.com/hexawulf/ironykeys/internal/volume"
+	"github.com/hexawulf/oppacrypt-cli/internal/header"
+	"github.com/hexawulf/oppacrypt-cli/internal/volume"
 )
 
 // StateDir holds one JSON file per open vault. /run is cleared on reboot,
 // like the mappings themselves. It holds no secrets.
-var StateDir = "/run/ironykeys"
+var StateDir = "/run/oppacrypt"
 
-const mappingPrefix = "ironykeys-"
+const mappingPrefix = "oppacrypt-"
 
 var (
 	// ErrBusy means the vault, its name or its mountpoint is in use.
@@ -37,6 +39,22 @@ var (
 	ErrNotOpen = errors.New("not open")
 
 	nameRE = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$`)
+
+	// Test-only hooks for TOCTOU attack tests; always nil in production.
+	beforeAttachHook func()
+	beforeMountHook  func()
+)
+
+// CallerMode describes how the process was invoked.
+type CallerMode string
+
+const (
+	// CallerDirect means the process was invoked directly (not via sudo or pkexec).
+	CallerDirect CallerMode = "direct"
+	// CallerSudo means the process was invoked via sudo (SUDO_UID).
+	CallerSudo CallerMode = "sudo"
+	// CallerPkexec means the process was invoked via polkit pkexec (PKEXEC_UID).
+	CallerPkexec CallerMode = "pkexec"
 )
 
 // State describes one open vault.
@@ -50,23 +68,50 @@ type State struct {
 	ReadOnly          bool      `json:"read_only"`
 	CreatedMountpoint bool      `json:"created_mountpoint"`
 	Opened            time.Time `json:"opened"`
+	UID               *int      `json:"uid,omitempty"`
 }
 
 // Owner is the user a vault is opened for.
 type Owner struct {
 	UID, GID int
+	Groups   []int
 	Home     string
+	Mode     CallerMode
 }
 
-// InvokingUser returns the user behind sudo, or the current user.
+// InvokingUser returns the user behind sudo or pkexec, or the current user.
 func InvokingUser() (Owner, error) {
-	uid := os.Getuid()
-	if s := os.Getenv("SUDO_UID"); s != "" && os.Geteuid() == 0 {
-		n, err := strconv.Atoi(s)
-		if err != nil {
-			return Owner{}, fmt.Errorf("bad SUDO_UID %q", s)
+	return invokingUser(os.Geteuid(), os.Getuid(), os.LookupEnv)
+}
+
+func invokingUser(euid, uid int, lookupEnv func(string) (string, bool)) (Owner, error) {
+	mode := CallerDirect
+	if euid == 0 {
+		sudoVal, sudoSet := lookupEnv("SUDO_UID")
+		pkexecVal, pkexecSet := lookupEnv("PKEXEC_UID")
+		if pkexecSet {
+			n, err := parseUID("PKEXEC_UID", pkexecVal)
+			if err != nil {
+				return Owner{}, err
+			}
+			uid = n
+			mode = CallerPkexec
 		}
-		uid = n
+		if sudoSet {
+			n, err := parseUID("SUDO_UID", sudoVal)
+			if err != nil {
+				return Owner{}, err
+			}
+			// pkexec of polkit 128 sets SUDO_UID as well, to the same user. The
+			// stricter pkexec mode applies then.
+			if pkexecSet && n != uid {
+				return Owner{}, errors.New("SUDO_UID and PKEXEC_UID name different users; refusing to guess caller identity")
+			}
+			if !pkexecSet {
+				uid = n
+				mode = CallerSudo
+			}
+		}
 	}
 	u, err := user.LookupId(strconv.Itoa(uid))
 	if err != nil {
@@ -76,7 +121,32 @@ func InvokingUser() (Owner, error) {
 	if err != nil {
 		return Owner{}, err
 	}
-	return Owner{UID: uid, GID: gid, Home: u.HomeDir}, nil
+	var groups []int
+	if gids, gerr := u.GroupIds(); gerr == nil {
+		groups = make([]int, 0, len(gids))
+		for _, gs := range gids {
+			if g, perr := strconv.Atoi(gs); perr == nil {
+				groups = append(groups, g)
+			}
+		}
+	}
+	return Owner{UID: uid, GID: gid, Groups: groups, Home: u.HomeDir, Mode: mode}, nil
+}
+
+func parseUID(name, raw string) (int, error) {
+	if raw == "" {
+		return 0, fmt.Errorf("bad %s %q", name, raw)
+	}
+	for i := 0; i < len(raw); i++ {
+		if raw[i] < '0' || raw[i] > '9' {
+			return 0, fmt.Errorf("bad %s %q", name, raw)
+		}
+	}
+	n, err := strconv.ParseUint(raw, 10, 32)
+	if err != nil || n > math.MaxInt32 {
+		return 0, fmt.Errorf("bad %s %q", name, raw)
+	}
+	return int(n), nil
 }
 
 // NameFor derives the default vault name from its file name.
@@ -97,10 +167,28 @@ func CheckName(name string) error {
 	return nil
 }
 
-// tool runs a system program with a fixed PATH and returns its output.
+// toolDirs is where the system programs live. The PATH of the process comes
+// from the caller, and these programs run as root.
+var toolDirs = []string{"/usr/sbin", "/usr/bin", "/sbin", "/bin"}
+
+func findTool(name string) (string, error) {
+	for _, dir := range toolDirs {
+		p := filepath.Join(dir, name)
+		if fi, err := os.Stat(p); err == nil && fi.Mode().IsRegular() && fi.Mode()&0o111 != 0 {
+			return p, nil
+		}
+	}
+	return "", fmt.Errorf("%s not found in %s", name, strings.Join(toolDirs, ":"))
+}
+
+// tool runs a system program from toolDirs and returns its output.
 func tool(stdin []byte, name string, args ...string) (string, error) {
-	cmd := exec.Command(name, args...)
-	cmd.Env = []string{"PATH=/usr/sbin:/usr/bin:/sbin:/bin", "LC_ALL=C"}
+	path, err := findTool(name)
+	if err != nil {
+		return "", err
+	}
+	cmd := exec.Command(path, args...) //nolint:gosec // G204: fixed directories, fixed names
+	cmd.Env = []string{"PATH=" + strings.Join(toolDirs, ":"), "LC_ALL=C"}
 	if stdin != nil {
 		cmd.Stdin = bytes.NewReader(stdin)
 	}
@@ -114,19 +202,27 @@ func tool(stdin []byte, name string, args ...string) (string, error) {
 
 // LoopFor returns the loop device backed by the file at path, or "" if
 // there is none. It reads sysfs and needs no privileges. It also sees a
-// vault opened by VeraCrypt or cryptsetup.
+// vault opened by VeraCrypt or cryptsetup, and one opened under another name
+// of the same file (a hard link): two devices over one file destroy its data.
 func LoopFor(path string) (string, error) {
 	abs, err := resolve(path)
 	if err != nil {
 		return "", err
 	}
+	self, serr := os.Stat(abs)
 	files, _ := filepath.Glob("/sys/block/loop*/loop/backing_file")
 	for _, f := range files {
 		b, err := os.ReadFile(f)
 		if err != nil {
 			continue
 		}
-		if strings.TrimSuffix(string(b), "\n") == abs {
+		backing := strings.TrimSuffix(string(b), "\n")
+		same := backing == abs
+		if !same && serr == nil {
+			fi, err := os.Stat(backing)
+			same = err == nil && os.SameFile(fi, self)
+		}
+		if same {
 			return "/dev/" + strings.Split(f, "/")[3], nil
 		}
 	}
@@ -194,6 +290,10 @@ func writeState(s *State) error {
 
 // List returns the recorded open vaults.
 func List() ([]State, error) {
+	// Glob hides read errors, and "cannot look" is not "nothing is open".
+	if _, err := os.ReadDir(StateDir); err != nil && !errors.Is(err, os.ErrNotExist) {
+		return nil, err
+	}
 	files, err := filepath.Glob(filepath.Join(StateDir, "*.json"))
 	if err != nil {
 		return nil, err
@@ -216,6 +316,7 @@ func List() ([]State, error) {
 		}
 		out = append(out, s)
 	}
+	sort.Slice(out, func(i, j int) bool { return out[i].Name < out[j].Name })
 	return out, nil
 }
 
@@ -252,10 +353,7 @@ func attach(vault, mapping string, h *header.Header, l volume.Layout, readOnly b
 	if loop, err = tool(nil, "losetup", append(args, vault)...); err != nil {
 		return "", err
 	}
-	table := make([]byte, 0, 256)
-	table = fmt.Appendf(table, "0 %d crypt aes-xts-plain64 ", l.DataSectors)
-	table = hex.AppendEncode(table, h.MasterKey[:])
-	table = fmt.Appendf(table, " %d %s %d\n", volume.DataOffset/volume.SectorSize, loop, volume.DataOffset/volume.SectorSize)
+	table := buildDMTable(l.DataSectors, h.MasterKey[:], loop)
 	defer clear(table)
 
 	dmArgs := []string{"create", mapping}
@@ -267,6 +365,14 @@ func attach(vault, mapping string, h *header.Header, l volume.Layout, readOnly b
 		return "", err
 	}
 	return loop, nil
+}
+
+func buildDMTable(dataSectors int64, masterKey []byte, loop string) []byte {
+	table := make([]byte, 0, 256)
+	table = fmt.Appendf(table, "0 %d crypt aes-xts-plain64 ", dataSectors)
+	table = hex.AppendEncode(table, masterKey)
+	table = fmt.Appendf(table, " %d %s %d\n", volume.DataOffset/volume.SectorSize, loop, volume.DataOffset/volume.SectorSize)
+	return table
 }
 
 func detach(mapping, loop string) error {
@@ -288,6 +394,12 @@ func detach(mapping, loop string) error {
 	return first
 }
 
+// formatMapping names the temporary mapping of this run. No vault can have
+// that name: CheckName refuses a leading dot.
+func formatMapping() string {
+	return fmt.Sprintf("%s.format-%d", mappingPrefix, os.Getpid())
+}
+
 // Format writes a new filesystem into a closed vault. fs is "exfat" or
 // "ext4". It destroys whatever the data area held.
 func Format(vault string, h *header.Header, l volume.Layout, fs string, own Owner) error {
@@ -301,16 +413,35 @@ func Format(vault string, h *header.Header, l volume.Layout, fs string, own Owne
 	if loop, _ := LoopFor(abs); loop != "" {
 		return fmt.Errorf("%s is attached to %s: %w", abs, loop, ErrBusy)
 	}
-	mapping := fmt.Sprintf("%sformat-%d", mappingPrefix, os.Getpid())
+	mapping := formatMapping()
 	loop, err := attach(abs, mapping, h, l, false)
 	if err != nil {
 		return err
 	}
+	return formatMapped(mapping, loop, fs, own)
+}
+
+// FormatFD writes a new filesystem into an already-open vault file descriptor
+// without re-opening by path.
+func FormatFD(f *os.File, vaultPath string, h *header.Header, l volume.Layout, fs string, own Owner) error {
+	if fs != "exfat" && fs != "ext4" {
+		return fmt.Errorf("unsupported filesystem %q", fs)
+	}
+	mapping := formatMapping()
+	loop, err := attachFD(f, vaultPath, mapping, h, l, false)
+	if err != nil {
+		return err
+	}
+	return formatMapped(mapping, loop, fs, own)
+}
+
+func formatMapped(mapping, loop, fs string, own Owner) error {
 	dev := "/dev/mapper/" + mapping
+	var err error
 	if fs == "exfat" {
-		_, err = tool(nil, "mkfs.exfat", "-L", "IRONYKEYS", dev)
+		_, err = tool(nil, "mkfs.exfat", "-L", "OPPACRYPT", dev)
 	} else {
-		_, err = tool(nil, "mkfs.ext4", "-q", "-m", "0", "-L", "IronyKeys",
+		_, err = tool(nil, "mkfs.ext4", "-q", "-m", "0", "-L", "Oppacrypt",
 			"-E", fmt.Sprintf("root_owner=%d:%d,root_perms=700", own.UID, own.GID), dev)
 	}
 	if derr := detach(mapping, loop); err == nil {
@@ -322,8 +453,9 @@ func Format(vault string, h *header.Header, l volume.Layout, fs string, own Owne
 // OpenOptions are the inputs to Open.
 type OpenOptions struct {
 	Vault      string
-	Name       string // "" derives it from the file name
-	Mountpoint string // "" means <home>/IronyKeys/<name>
+	VaultFile  *os.File // optional already-open vault fd (used in pkexec mode)
+	Name       string   // "" derives it from the file name
+	Mountpoint string   // "" means <home>/Oppacrypt/<name>
 	ReadOnly   bool
 	Header     *header.Header
 	Layout     volume.Layout
@@ -333,10 +465,41 @@ type OpenOptions struct {
 // Open attaches, maps and mounts a vault and records it. On any failure it
 // undoes the steps already taken.
 func Open(o OpenOptions) (st *State, err error) {
-	abs, err := resolve(o.Vault)
-	if err != nil {
-		return nil, err
+	strict := o.Owner.Mode == CallerPkexec
+	if strict {
+		if o.Mountpoint != "" {
+			return nil, errors.New("custom mountpoint is not allowed under pkexec")
+		}
+		if !filepath.IsAbs(o.Vault) {
+			return nil, fmt.Errorf("vault path %q must be absolute under pkexec", o.Vault)
+		}
 	}
+
+	var vaultFile *os.File
+	var abs string
+	switch {
+	case o.VaultFile != nil:
+		vaultFile = o.VaultFile
+		if cur, rerr := os.Readlink(fmt.Sprintf("/proc/self/fd/%d", vaultFile.Fd())); rerr == nil && !strings.HasSuffix(cur, " (deleted)") {
+			abs = cur
+		} else {
+			abs = o.Vault
+		}
+	case strict:
+		vf, canonical, oerr := OpenVaultForCaller(o.Vault, o.ReadOnly, o.Owner)
+		if oerr != nil {
+			return nil, oerr
+		}
+		defer func() { _ = vf.Close() }()
+		vaultFile = vf
+		abs = canonical
+	default:
+		abs, err = resolve(o.Vault)
+		if err != nil {
+			return nil, err
+		}
+	}
+
 	name := o.Name
 	if name == "" {
 		if name, err = NameFor(abs); err != nil {
@@ -353,14 +516,6 @@ func Open(o OpenOptions) (st *State, err error) {
 		return nil, fmt.Errorf("the name %q is in use by another open vault: %w", name, ErrBusy)
 	}
 
-	mp := o.Mountpoint
-	if mp == "" {
-		mp = filepath.Join(o.Owner.Home, "IronyKeys", name)
-	}
-	if mp, err = filepath.Abs(mp); err != nil {
-		return nil, err
-	}
-
 	var undo []func()
 	defer func() {
 		if err != nil {
@@ -370,12 +525,42 @@ func Open(o OpenOptions) (st *State, err error) {
 		}
 	}()
 
-	created, err := prepareMountpoint(mp, o.Owner, &undo)
-	if err != nil {
-		return nil, err
+	var mp string
+	var mpFD = -1
+	var created bool
+	if strict {
+		mpFD, mp, created, err = prepareMountpointStrict(name, o.Owner, &undo)
+		if err != nil {
+			return nil, err
+		}
+		defer func() {
+			if mpFD >= 0 {
+				_ = closeFD(mpFD)
+			}
+		}()
+	} else {
+		mp = o.Mountpoint
+		if mp == "" {
+			mp = filepath.Join(o.Owner.Home, "Oppacrypt", name)
+		}
+		if mp, err = filepath.Abs(mp); err != nil {
+			return nil, err
+		}
+		created, err = prepareMountpoint(mp, o.Owner, &undo)
+		if err != nil {
+			return nil, err
+		}
 	}
 
-	loop, err := attach(abs, mapping, o.Header, o.Layout, o.ReadOnly)
+	if beforeAttachHook != nil {
+		beforeAttachHook()
+	}
+	var loop string
+	if vaultFile != nil {
+		loop, err = attachFD(vaultFile, abs, mapping, o.Header, o.Layout, o.ReadOnly)
+	} else {
+		loop, err = attach(abs, mapping, o.Header, o.Layout, o.ReadOnly)
+	}
 	if err != nil {
 		return nil, err
 	}
@@ -389,7 +574,8 @@ func Open(o OpenOptions) (st *State, err error) {
 	case "exfat":
 		opts = fmt.Sprintf("nodev,nosuid,noexec,uid=%d,gid=%d,umask=077", o.Owner.UID, o.Owner.GID)
 	case "ext4":
-		opts = "nodev,nosuid,noexec"
+		// Otherwise the superblock decides, and it can ask for a kernel panic.
+		opts = "nodev,nosuid,noexec,errors=remount-ro"
 	case "":
 		return nil, ErrNoFS
 	default:
@@ -398,15 +584,32 @@ func Open(o OpenOptions) (st *State, err error) {
 	if o.ReadOnly {
 		opts = "ro," + opts
 	}
-	if _, err = tool(nil, "mount", "-t", fs, "-o", opts, dev, mp); err != nil {
-		return nil, err
+	if beforeMountHook != nil {
+		beforeMountHook()
 	}
-	undo = append(undo, func() { _, _ = tool(nil, "umount", mp) })
+	if strict {
+		if err = mountOnFD(dev, mpFD, mp, fs, o.ReadOnly, o.Owner); err != nil {
+			return nil, err
+		}
+	} else {
+		if _, err = tool(nil, "mount", "-t", fs, "-o", opts, dev, mp); err != nil {
+			return nil, err
+		}
+	}
+	undo = append(undo, func() {
+		if strict {
+			_ = unmountDevice(dev, mp)
+			return
+		}
+		_, _ = tool(nil, "umount", mp)
+	})
 
+	ownerUID := o.Owner.UID
 	st = &State{
 		Name: name, Vault: abs, Loop: loop, Mapping: mapping, Mountpoint: mp,
 		FS: fs, ReadOnly: o.ReadOnly, CreatedMountpoint: created,
 		Opened: time.Now().UTC().Truncate(time.Second),
+		UID:    &ownerUID,
 	}
 	if err = writeState(st); err != nil {
 		return nil, err
@@ -471,23 +674,55 @@ func prepareMountpoint(mp string, own Owner, undo *[]func()) (created bool, err 
 // Close unmounts and unmaps the open vault matching target (a name or a
 // vault path). If the mountpoint is busy nothing is changed.
 func Close(target string) (*State, error) {
+	return CloseFor(target, Owner{Mode: CallerDirect})
+}
+
+// CloseFor unmounts and unmaps the open vault matching target on behalf of own.
+func CloseFor(target string, own Owner) (*State, error) {
+	if own.Mode == CallerPkexec && CheckName(target) != nil && !filepath.IsAbs(target) {
+		return nil, fmt.Errorf("vault path %q must be absolute under pkexec", target)
+	}
 	st, err := Find(target)
 	if err != nil {
 		return nil, err
 	}
-	if mounted(st.Mountpoint) {
+	loop := st.Loop
+	if own.Mode == CallerPkexec {
+		if st.UID == nil {
+			return st, fmt.Errorf("vault %q was opened without an owner record; close it with: sudo oppacrypt-cli close %s", st.Name, st.Name)
+		}
+		if *st.UID != own.UID {
+			return st, fmt.Errorf("vault %q belongs to uid %d, not uid %d", st.Name, *st.UID, own.UID)
+		}
+		if st.Live() {
+			if err := unmountDevice("/dev/mapper/"+st.Mapping, st.Mountpoint); err != nil {
+				return st, err
+			}
+		} else if mounted(st.Mountpoint) {
+			return st, fmt.Errorf("mount at %s does not belong to mapping %s; refusing to unmount", st.Mountpoint, st.Mapping)
+		}
+		if !loopBacksVault(st) {
+			loop = ""
+		}
+	} else if mounted(st.Mountpoint) {
 		if _, err := tool(nil, "umount", st.Mountpoint); err != nil {
 			return st, fmt.Errorf("%w: %v", ErrBusy, err)
 		}
 	}
-	if err := detach(st.Mapping, st.Loop); err != nil {
+	if err := detach(st.Mapping, loop); err != nil {
 		return st, err
 	}
 	if err := os.Remove(statePath(st.Name)); err != nil && !errors.Is(err, os.ErrNotExist) {
 		return st, err
 	}
 	if st.CreatedMountpoint {
-		_ = os.Remove(st.Mountpoint) // only succeeds if empty
+		if own.Mode == CallerPkexec {
+			_ = AsFSUser(own, func() error {
+				return os.Remove(st.Mountpoint)
+			})
+		} else {
+			_ = os.Remove(st.Mountpoint) // only succeeds if empty
+		}
 	}
 	return st, nil
 }

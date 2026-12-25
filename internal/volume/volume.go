@@ -9,8 +9,8 @@ import (
 	"os"
 	"sync"
 
-	"github.com/hexawulf/ironykeys/internal/header"
-	"github.com/hexawulf/ironykeys/internal/kdf"
+	"github.com/hexawulf/oppacrypt-cli/internal/header"
+	"github.com/hexawulf/oppacrypt-cli/internal/kdf"
 )
 
 const (
@@ -23,12 +23,12 @@ const (
 	DataOffset = 2 * HeaderAreaSize
 	// Overhead is the total space used by the four header areas.
 	Overhead = 4 * HeaderAreaSize
-	// MinSize is the smallest vault IronyKeys handles.
+	// MinSize is the smallest vault oppacrypt-cli handles.
 	MinSize = 4 << 20
 )
 
 // ErrProfile means the volume is valid VeraCrypt but outside the one profile
-// IronyKeys supports.
+// oppacrypt-cli supports.
 var ErrProfile = errors.New("volume is outside the supported profile")
 
 // Layout describes what can be known about a file without the password.
@@ -64,6 +64,19 @@ func Stat(path string) (Layout, error) {
 	}
 	if !fi.Mode().IsRegular() {
 		return Layout{}, fmt.Errorf("%s is not a regular file", path)
+	}
+	return CheckLayout(fi.Size())
+}
+
+// StatFile returns the layout of an already-open file. It refuses anything
+// that is not a regular file.
+func StatFile(f *os.File) (Layout, error) {
+	fi, err := f.Stat()
+	if err != nil {
+		return Layout{}, err
+	}
+	if !fi.Mode().IsRegular() {
+		return Layout{}, fmt.Errorf("%s is not a regular file", f.Name())
 	}
 	return CheckLayout(fi.Size())
 }
@@ -158,7 +171,12 @@ func Verify(path string, password []byte, pim int) (*Result, error) {
 		return nil, err
 	}
 	defer func() { _ = f.Close() }()
+	return VerifyFile(f, l, password, pim)
+}
 
+// VerifyFile checks both headers on an already-open vault file without
+// re-opening by path.
+func VerifyFile(f io.ReaderAt, l Layout, password []byte, pim int) (*Result, error) {
 	r := &Result{Layout: l}
 	var perr, berr error
 	var wg sync.WaitGroup
@@ -200,8 +218,14 @@ func Open(path string, password []byte, pim int) (*Result, error) {
 		return nil, err
 	}
 	defer func() { _ = f.Close() }()
+	return OpenFile(f, l, password, pim)
+}
 
+// OpenFile decrypts the primary header (falling back to backup) directly from
+// an already-open vault file without re-opening by path.
+func OpenFile(f io.ReaderAt, l Layout, password []byte, pim int) (*Result, error) {
 	r := &Result{Layout: l}
+	var err error
 	if r.Primary, err = readHeader(f, 0, l, password, pim); err != nil || r.Primary.Err == nil {
 		return r, err
 	}

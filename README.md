@@ -1,43 +1,47 @@
-# 🔐 IronyKeys
+<p align="center">
+  <img src="docs/assets/oppacrypt.png" width="180" alt="Oppacrypt avatar: a teal robot helmet with a glowing visor and a padlock">
+</p>
 
-[![CI](https://github.com/hexawulf/ironykeys/actions/workflows/ci.yml/badge.svg)](https://github.com/hexawulf/ironykeys/actions/workflows/ci.yml)
-[![Release](https://img.shields.io/github/v/release/hexawulf/ironykeys?color=0f766e)](https://github.com/hexawulf/ironykeys/releases/latest)
+# 🔐 oppacrypt-cli
+
+[![CI](https://github.com/hexawulf/oppacrypt-cli/actions/workflows/ci.yml/badge.svg)](https://github.com/hexawulf/oppacrypt-cli/actions/workflows/ci.yml)
+[![Release](https://img.shields.io/github/v/release/hexawulf/oppacrypt-cli?color=0f766e)](https://github.com/hexawulf/oppacrypt-cli/releases/latest)
 [![License: MIT](https://img.shields.io/badge/license-MIT-0f766e)](LICENSE)
 
-**Your secrets in one fixed-size encrypted file.** IronyKeys is a small Linux CLI that writes standard
-VeraCrypt volumes. VeraCrypt and `cryptsetup` can always open your vault, with or without IronyKeys.
+**Your secrets in one fixed-size encrypted file.** oppacrypt-cli is a small Linux CLI that writes standard
+VeraCrypt volumes. VeraCrypt and `cryptsetup` can always open your vault, with or without oppacrypt-cli.
 
-> *Named for the irony of keeping your most private files (SSH keys, PGP keys, recovery codes) on someone else's cloud.*
+> *Formerly IronyKeys (up to v0.4.0). Same vault format, new name: [how to move over](docs/GUIDE.md#coming-from-ironykeys).*
 
 ```text
-$ sudo ironykeys create ~/vaults/keys.vc
+$ sudo oppacrypt-cli create ~/vaults/keys.vc
 Created /home/you/vaults/keys.vc: 268435456 bytes, usable data area 268173312 bytes. Both headers verified.
 
-$ sudo ironykeys open ~/vaults/keys.vc
-Opened keys at /home/you/IronyKeys/keys (exfat, read-write). Close it with: sudo ironykeys close keys
+$ sudo oppacrypt-cli open ~/vaults/keys.vc
+Opened keys at /home/you/Oppacrypt/keys (exfat, read-write). Close it with: sudo oppacrypt-cli close keys
 
-$ sudo ironykeys close keys
+$ sudo oppacrypt-cli close keys
 Closed keys (/home/you/vaults/keys.vc).
 ```
 
 ## 📥 Install
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/hexawulf/ironykeys/main/install.sh | sh
+curl -fsSL https://raw.githubusercontent.com/hexawulf/oppacrypt-cli/main/install.sh | sh
 ```
 
 The script downloads the latest release for your CPU (`amd64` or `arm64`), checks it against the
-release's `SHA256SUMS` and installs it to `/usr/local/bin/ironykeys`, owned by root. It runs as you and
+release's `SHA256SUMS` and installs it to `/usr/local/bin/oppacrypt-cli`, owned by root. It runs as you and
 uses `sudo` only for the final copy. Run the same line again to upgrade.
 
 | Variant | Command |
 |---|---|
 | See the plan, change nothing | `curl -fsSL …/install.sh \| sh -s -- --dry-run` |
-| A specific version | `curl -fsSL …/install.sh \| sh -s -- --version 0.4.0` |
-| Also check the build attestation (needs `gh`) | `curl -fsSL …/install.sh \| IRONYKEYS_VERIFY_ATTESTATION=1 sh` |
+| A specific version | `curl -fsSL …/install.sh \| sh -s -- --version 0.6.2` |
+| Also check the build attestation (needs `gh`) | `curl -fsSL …/install.sh \| OPPACRYPT_VERIFY_ATTESTATION=1 sh` |
 | Read it before you run it | `curl -fsSLO …/install.sh && less install.sh && sh install.sh` |
 
-`…` is `https://raw.githubusercontent.com/hexawulf/ironykeys/main`. You need Linux with `dm-crypt` and loop
+`…` is `https://raw.githubusercontent.com/hexawulf/oppacrypt-cli/main`. You need Linux with `dm-crypt` and loop
 devices, plus `mkfs.exfat` or `mkfs.ext4`; the installer warns if a tool is missing. Manual download, all
 options, upgrade and uninstall are in the [guide](docs/GUIDE.md#-install).
 
@@ -59,11 +63,11 @@ options, upgrade and uninstall are in the [guide](docs/GUIDE.md#-install).
 
 ```bash
 mkdir -m 700 -p ~/vaults
-sudo ironykeys create ~/vaults/keys.vc        # 256 MiB, exFAT, owned by you
-sudo ironykeys open ~/vaults/keys.vc          # mounted at ~/IronyKeys/keys
-cp ~/.ssh/id_ed25519 ~/IronyKeys/keys/
-sudo ironykeys close keys
-ironykeys verify ~/vaults/keys.vc             # check the password, never mounts
+sudo oppacrypt-cli create ~/vaults/keys.vc        # 256 MiB, exFAT, owned by you
+sudo oppacrypt-cli open ~/vaults/keys.vc          # mounted at ~/Oppacrypt/keys
+cp ~/.ssh/id_ed25519 ~/Oppacrypt/keys/
+sudo oppacrypt-cli close keys
+oppacrypt-cli verify ~/vaults/keys.vc             # check the password, never mounts
 ```
 
 > ⚠️ **Write the password down before you start.** There is no recovery key and no back door.
@@ -83,16 +87,16 @@ ironykeys verify ~/vaults/keys.vc             # check the password, never mounts
 An unformatted vault needs no root, so you can test the format before you install anything system-wide:
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/hexawulf/ironykeys/main/install.sh | sh -s -- --dir "$HOME/.local/bin"
-ironykeys create /tmp/demo.vc --size 4M --fs none --password-fd 0 <<< "throwaway-demo-password"
-ironykeys verify /tmp/demo.vc --password-fd 0 <<< "throwaway-demo-password"
+curl -fsSL https://raw.githubusercontent.com/hexawulf/oppacrypt-cli/main/install.sh | sh -s -- --dir "$HOME/.local/bin"
+oppacrypt-cli create /tmp/demo.vc --size 4M --fs none --password-fd 0 <<< "throwaway-demo-password"
+oppacrypt-cli verify /tmp/demo.vc --password-fd 0 <<< "throwaway-demo-password"
 rm /tmp/demo.vc
 ```
 
-For daily use, keep the default `/usr/local/bin`: you run IronyKeys with `sudo`, and a directory you can
+For daily use, keep the default `/usr/local/bin`: you run oppacrypt-cli with `sudo`, and a directory you can
 write to lets any program running as you swap the binary that root runs.
 
-## 🛟 Without IronyKeys
+## 🛟 Without oppacrypt-cli
 
 ```bash
 sudo cryptsetup open --type tcrypt --veracrypt ~/vaults/keys.vc keys
@@ -116,6 +120,6 @@ No independent human has audited this code. Keep a second copy of anything you c
 
 ---
 
-MIT licence. IronyKeys is independent: it is not affiliated with VeraCrypt, IDRIX or IronKey, and it contains no VeraCrypt or TrueCrypt code.
+MIT licence. oppacrypt-cli is independent: it is not affiliated with VeraCrypt or IDRIX, and it contains no VeraCrypt or TrueCrypt code.
 
-**IronyKeys `0.4.0`** · Erling Wulf Weinreich (0xWulf) · dev@0xwulf.dev · [releases](https://github.com/hexawulf/ironykeys/releases)
+**oppacrypt-cli `0.6.2`** · Erling Wulf Weinreich (0xWulf) · dev@0xwulf.dev · [releases](https://github.com/hexawulf/oppacrypt-cli/releases)

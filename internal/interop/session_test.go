@@ -11,17 +11,17 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/hexawulf/ironykeys/internal/session"
-	"github.com/hexawulf/ironykeys/internal/volume"
+	"github.com/hexawulf/oppacrypt-cli/internal/session"
+	"github.com/hexawulf/oppacrypt-cli/internal/volume"
 )
 
 const fsSize = 16 << 20
 
-// newVault creates and formats a vault with IronyKeys.
+// newVault creates and formats a vault with oppacrypt-cli.
 func newVault(t *testing.T, fs string, pim int) string {
 	t.Helper()
 	session.StateDir = t.TempDir()
-	vault := filepath.Join(t.TempDir(), "ikt.vc")
+	vault := filepath.Join(t.TempDir(), "oct.vc")
 	if err := volume.Create(vault, fsSize, []byte(pass), pim); err != nil {
 		t.Fatal(err)
 	}
@@ -35,7 +35,7 @@ func newVault(t *testing.T, fs string, pim int) string {
 		}
 	}
 	t.Cleanup(func() {
-		_, _ = session.Close("ikt")
+		_, _ = session.Close("oct")
 		_ = exec.Command("veracrypt", "--text", "--non-interactive", "-d", vault).Run()
 		_ = exec.Command("cryptsetup", "close", csName).Run()
 		if loop, _ := session.LoopFor(vault); loop != "" {
@@ -45,7 +45,7 @@ func newVault(t *testing.T, fs string, pim int) string {
 	return vault
 }
 
-func ikOpen(t *testing.T, vault string, pim int, mp string, ro bool) (*session.State, error) {
+func ocOpen(t *testing.T, vault string, pim int, mp string, ro bool) (*session.State, error) {
 	t.Helper()
 	r, err := volume.Verify(vault, []byte(pass), pim)
 	if err != nil {
@@ -56,14 +56,14 @@ func ikOpen(t *testing.T, vault string, pim int, mp string, ro bool) (*session.S
 		t.Fatalf("no usable header: %v / %v", r.Primary.Err, r.Backup.Err)
 	}
 	return session.Open(session.OpenOptions{
-		Vault: vault, Name: "ikt", Mountpoint: mp, ReadOnly: ro,
+		Vault: vault, Name: "oct", Mountpoint: mp, ReadOnly: ro,
 		Header: h, Layout: r.Layout, Owner: session.Owner{Home: t.TempDir()},
 	})
 }
 
 func mustOpen(t *testing.T, vault string, pim int, mp string) *session.State {
 	t.Helper()
-	st, err := ikOpen(t, vault, pim, mp, false)
+	st, err := ocOpen(t, vault, pim, mp, false)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -72,7 +72,7 @@ func mustOpen(t *testing.T, vault string, pim int, mp string) *session.State {
 
 func mustClose(t *testing.T) {
 	t.Helper()
-	if _, err := session.Close("ikt"); err != nil {
+	if _, err := session.Close("oct"); err != nil {
 		t.Fatal(err)
 	}
 }
@@ -98,7 +98,7 @@ func expect(t *testing.T, path, want string) {
 	}
 }
 
-// IronyKeys creates and formats; VeraCrypt and cryptsetup must agree.
+// oppacrypt-cli creates and formats; VeraCrypt and cryptsetup must agree.
 func TestFormattedVaultMatrix(t *testing.T) {
 	if os.Geteuid() != 0 {
 		t.Skip("needs root")
@@ -113,7 +113,7 @@ func TestFormattedVaultMatrix(t *testing.T) {
 				if st.FS != fs {
 					t.Errorf("mounted as %s, want %s", st.FS, fs)
 				}
-				put(t, filepath.Join(mp, "from-ironykeys"), "written by ironykeys")
+				put(t, filepath.Join(mp, "from-oppacrypt"), "written by oppacrypt-cli")
 				mustClose(t)
 				if _, err := os.Stat(mp); err == nil {
 					t.Error("mountpoint created by open was not removed on close")
@@ -122,7 +122,7 @@ func TestFormattedVaultMatrix(t *testing.T) {
 				// The official VeraCrypt mounts the filesystem.
 				vdir := t.TempDir()
 				vcMount(t, vault, pim, vdir)
-				expect(t, filepath.Join(vdir, "from-ironykeys"), "written by ironykeys")
+				expect(t, filepath.Join(vdir, "from-oppacrypt"), "written by oppacrypt-cli")
 				put(t, filepath.Join(vdir, "from-veracrypt"), "written by veracrypt")
 				vcClose(t, vault)
 
@@ -133,9 +133,9 @@ func TestFormattedVaultMatrix(t *testing.T) {
 				}
 				csClose(t)
 
-				// Back in IronyKeys, both files are there.
+				// Back in oppacrypt-cli, both files are there.
 				mustOpen(t, vault, pim, mp)
-				expect(t, filepath.Join(mp, "from-ironykeys"), "written by ironykeys")
+				expect(t, filepath.Join(mp, "from-oppacrypt"), "written by oppacrypt-cli")
 				expect(t, filepath.Join(mp, "from-veracrypt"), "written by veracrypt")
 				mustClose(t)
 
@@ -147,7 +147,7 @@ func TestFormattedVaultMatrix(t *testing.T) {
 	}
 }
 
-// VeraCrypt creates and formats; IronyKeys must open it.
+// VeraCrypt creates and formats; oppacrypt-cli must open it.
 func TestVeraCryptMadeVaultOpens(t *testing.T) {
 	if os.Geteuid() != 0 {
 		t.Skip("needs root")
@@ -155,9 +155,9 @@ func TestVeraCryptMadeVaultOpens(t *testing.T) {
 	for _, fs := range []string{"exfat", "ext4"} {
 		t.Run(fs, func(t *testing.T) {
 			session.StateDir = t.TempDir()
-			vault := filepath.Join(t.TempDir(), "ikt.vc")
+			vault := filepath.Join(t.TempDir(), "oct.vc")
 			t.Cleanup(func() {
-				_, _ = session.Close("ikt")
+				_, _ = session.Close("oct")
 				_ = exec.Command("veracrypt", "--text", "--non-interactive", "-d", vault).Run()
 			})
 			run(t, "", "veracrypt", "--text", "--non-interactive", "--create", vault,
@@ -175,7 +175,7 @@ func TestVeraCryptMadeVaultOpens(t *testing.T) {
 				t.Errorf("mounted as %s, want %s", st.FS, fs)
 			}
 			expect(t, filepath.Join(mp, "from-veracrypt"), "veracrypt made this vault")
-			put(t, filepath.Join(mp, "from-ironykeys"), "x")
+			put(t, filepath.Join(mp, "from-oppacrypt"), "x")
 			mustClose(t)
 		})
 	}
@@ -191,7 +191,7 @@ func TestOpenCloseFailures(t *testing.T) {
 		vault := newVault(t, "exfat", pim)
 		mp := filepath.Join(t.TempDir(), "mnt")
 		mustOpen(t, vault, pim, mp)
-		if _, err := ikOpen(t, vault, pim, filepath.Join(t.TempDir(), "other"), false); !errors.Is(err, session.ErrBusy) {
+		if _, err := ocOpen(t, vault, pim, filepath.Join(t.TempDir(), "other"), false); !errors.Is(err, session.ErrBusy) {
 			t.Errorf("second open: %v, want ErrBusy", err)
 		}
 		expectOpen(t, vault, true)
@@ -207,7 +207,7 @@ func TestOpenCloseFailures(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if _, err := session.Close("ikt"); !errors.Is(err, session.ErrBusy) {
+		if _, err := session.Close("oct"); !errors.Is(err, session.ErrBusy) {
 			t.Errorf("close while busy: %v, want ErrBusy", err)
 		}
 		expectOpen(t, vault, true)
@@ -250,7 +250,7 @@ func TestOpenCloseFailures(t *testing.T) {
 	t.Run("read-only refuses writes", func(t *testing.T) {
 		vault := newVault(t, "ext4", pim)
 		mp := filepath.Join(t.TempDir(), "mnt")
-		if _, err := ikOpen(t, vault, pim, mp, true); err != nil {
+		if _, err := ocOpen(t, vault, pim, mp, true); err != nil {
 			t.Fatal(err)
 		}
 		if err := os.WriteFile(filepath.Join(mp, "x"), []byte("x"), 0o600); err == nil {
@@ -262,7 +262,7 @@ func TestOpenCloseFailures(t *testing.T) {
 	t.Run("unformatted vault leaves nothing behind", func(t *testing.T) {
 		vault := newVault(t, "", pim)
 		mp := filepath.Join(t.TempDir(), "mnt")
-		if _, err := ikOpen(t, vault, pim, mp, false); !errors.Is(err, session.ErrNoFS) {
+		if _, err := ocOpen(t, vault, pim, mp, false); !errors.Is(err, session.ErrNoFS) {
 			t.Errorf("open: %v, want ErrNoFS", err)
 		}
 		expectOpen(t, vault, false)
@@ -275,7 +275,7 @@ func TestOpenCloseFailures(t *testing.T) {
 		vault := newVault(t, "exfat", pim)
 		mp := t.TempDir()
 		put(t, filepath.Join(mp, "existing"), "do not hide me")
-		if _, err := ikOpen(t, vault, pim, mp, false); err == nil {
+		if _, err := ocOpen(t, vault, pim, mp, false); err == nil {
 			t.Error("mounted over a non-empty directory")
 		}
 		expectOpen(t, vault, false)
@@ -326,7 +326,7 @@ func TestOpenCloseFailures(t *testing.T) {
 func expectOpen(t *testing.T, vault string, want bool) {
 	t.Helper()
 	loop, _ := session.LoopFor(vault)
-	_, merr := os.Stat("/dev/mapper/ironykeys-ikt")
+	_, merr := os.Stat("/dev/mapper/oppacrypt-oct")
 	if got := loop != "" && merr == nil; got != want {
 		t.Errorf("open = %v (loop %q, mapping err %v), want %v", got, loop, merr, want)
 	}

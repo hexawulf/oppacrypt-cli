@@ -1,13 +1,119 @@
 # Changelog
 
-All notable changes to IronyKeys are documented here. The format is
-[Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and IronyKeys
-follows [Semantic Versioning](https://semver.org/).
+All notable changes to oppacrypt-cli are documented here. The format is
+[Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and oppacrypt-cli
+follows [Semantic Versioning](https://semver.org/). Up to v0.4.0 the tool was
+called IronyKeys; the entries below 0.5.0 keep the names of their time.
 
 The release workflow parses the `## [X.Y.Z] - <date>` section of the tagged
 version as the GitHub release notes.
 
 ## [Unreleased]
+
+## [0.6.2] - 2026-12-20
+
+Desktop use through `pkexec` works again on current systems, such as Omarchy.
+
+### Fixed
+- `open`, `close` and `create` work through `pkexec` of polkit 128 again. That
+  version also sets `SUDO_UID`, and oppacrypt-cli refused to run with "both
+  SUDO_UID and PKEXEC_UID are set". It still refuses if the two differ.
+- The system password popup says which password it wants: the sudo
+  password of the computer, not the vault password. In English, German and
+  Traditional Chinese.
+- `install.sh` makes polkit read the policy after the first install. Before,
+  polkit did not know it until its next restart.
+
+## [0.6.1] - 2026-12-20
+
+Fixes from a security audit of 0.6.0. The audit found no way to become root or
+to reach another user's vault.
+
+### Fixed
+- Ctrl-C during `create` or `open` could leave the decrypted device behind
+  without a record, and `status` said that no vault was open.
+- A vault could be opened a second time through a hard link. Two writable
+  devices over one file can destroy its data.
+- With a strict umask such as `077`, `sudo oppacrypt-cli open` hid the state
+  directory: `status` without root, and the desktop plugin, saw no open vault.
+- `status` reports an error when it cannot read the state directory, instead of
+  saying that nothing is open.
+
+### Security
+- `ext4` vaults are mounted with `errors=remount-ro`. Before, the vault itself
+  chose how the kernel reacts to errors, and one choice is a kernel panic.
+- `losetup`, `dmsetup`, `mount` and the other system programs are started only
+  from `/usr/sbin`, `/usr/bin`, `/sbin` and `/bin`. Before, the search used the
+  caller's `PATH`. `pkexec` and most `sudo` setups replace that `PATH` anyway.
+- A vault can no longer share its device name with a running `create`.
+
+## [0.6.0] - 2026-12-20
+
+Desktop polkit (`pkexec`) support and machine-readable JSON status. The vault
+format, exit codes, and `sudo` / direct-root behaviour are unchanged.
+
+### Added
+- `InvokingUser()` now recognizes `PKEXEC_UID` alongside `SUDO_UID` when
+  running as root, records how the caller entered (`direct`, `sudo`,
+  `pkexec`), and refuses ambiguous or malformed UID environment variables.
+- Runtime state files under `/run/oppacrypt/<name>.json` now record the
+  owner's `uid`. Existing v0.5.0 state files without `uid` remain readable,
+  while `pkexec` `close` refuses them and prints the `sudo` command.
+- `status --json [<vault>...]` outputs a rootless, schema-versioned JSON
+  object (`schema: 1`) listing live open vaults (with `uid`) and per-path
+  states (`closed`, `open`, `open-elsewhere`, `missing`, `unreadable`).
+  Plain `status` and `status --quiet` remain byte-identical to v0.5.0.
+- `polkit-policy` prints the embedded polkit XML policy (`open` and `create`
+  require `auth_admin`; `close` allows `yes` in an active local session).
+- `install.sh` gained opt-in `OPPACRYPT_POLKIT=1` (off by default, requires
+  the default `/usr/local/bin` directory, shown by `--dry-run`) to install
+  the policy to `/usr/local/share/polkit-1/actions/dev.0xwulf.oppacrypt.policy`
+  as `root:root` mode `0644`.
+
+### Security
+- Strict `pkexec` mode: restricts subcommands to `open`, `close` and
+  `create`; requires absolute vault paths and disallows custom mountpoints;
+  opens/creates vault files, parent directories and `~/Oppacrypt/<name>`
+  under the caller's `fsuid`/`fsgid`/groups on an isolated OS thread with
+  symlink rejection (`RESOLVE_NO_SYMLINKS` / `O_NOFOLLOW`); attaches the
+  checked file descriptor directly via `LOOP_SET_FD` ioctl; mounts directly
+  onto `/proc/self/fd/<fd>` with pre/post `readlink` verification.
+- `close` under `pkexec` works only on vaults recorded for the calling `uid`.
+  It finds the mount by device, unmounts through a directory descriptor
+  without following symlinks, and leaves a loop device alone that no longer
+  serves the vault. Swapping `~/Oppacrypt` for a symlink while `close` runs
+  cannot make it unmount anything else.
+- `OPPACRYPT_POLKIT=1` refuses when `/usr/local/bin`, or a directory above it,
+  can be changed by anyone but root: the policy lets `close` run as root
+  without a password, so a replaceable binary would be a root shell.
+- Documented the `pkexec` threat model in `SECURITY.md` and desktop setup in
+  `docs/GUIDE.md`.
+
+### Fixed
+- Reading passwords from `--password-fd` now reads directly from the
+  supplied file descriptor instead of wrapping it in `os.NewFile`, preventing
+  Go GC finalizers from closing caller-owned descriptors during in-process
+  test runs.
+
+## [0.5.0] - 2026-12-20
+
+**IronyKeys is now oppacrypt-cli.** The vault format, the options and the exit
+codes are unchanged, and existing vaults open as before. Close open vaults with
+`ironykeys` before you switch: see "Coming from IronyKeys" in `docs/GUIDE.md`.
+
+### Changed
+- **Breaking:** the command is `oppacrypt-cli` (was `ironykeys`), also in the
+  first line of `version` and in every message.
+- **Breaking:** the default mountpoint is `~/Oppacrypt/<name>` (was
+  `~/IronyKeys/<name>`), the mapping `/dev/mapper/oppacrypt-<name>`, and the
+  state directory `/run/oppacrypt/`.
+- **Breaking:** release assets are named `oppacrypt-cli-linux-<arch>`, and the
+  installer variables start with `OPPACRYPT_` (was `IRONYKEYS_`). `install.sh`
+  installs v0.5.0 and later.
+- New vaults get the filesystem label `OPPACRYPT` (exFAT) or `Oppacrypt`
+  (ext4). Existing vaults keep theirs.
+- Repository and Go module: `github.com/hexawulf/oppacrypt-cli`. GitHub
+  redirects the old address.
 
 ### Fixed
 - `install.sh`: when `/usr/local/bin` itself is writable by the user (as on

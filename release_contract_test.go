@@ -1,4 +1,4 @@
-package ironykeys
+package oppacrypt
 
 import (
 	"os"
@@ -83,9 +83,9 @@ func TestReleaseContract(t *testing.T) {
 	must("tag vs source version", gate, `GITHUB_REF_NAME`)
 	must("tag vs Makefile VERSION", gate, `make -s print-version`)
 	must("dist build in gate", gate, `make dist`)
-	must("built binary reports the tag", gate, `ironykeys-linux-amd64 version`)
-	must("reproducible build", gate, `(?s)sha256sum dist/ironykeys-linux-\*.*diff`)
-	must("E2E with IRONYKEYS_BIN", gate, `IRONYKEYS_BIN=.*ironykeys-linux-amd64`)
+	must("built binary reports the tag", gate, `oppacrypt-cli-linux-amd64 version`)
+	must("reproducible build", gate, `(?s)sha256sum dist/oppacrypt-cli-linux-\*.*diff`)
+	must("E2E with OPPACRYPT_BIN", gate, `OPPACRYPT_BIN=.*oppacrypt-cli-linux-amd64`)
 
 	// Publish contents: rebuild, SBOM per binary, SHA256SUMS, attestation, release.
 	must("rebuild in publish", pub, `make dist`)
@@ -95,8 +95,8 @@ func TestReleaseContract(t *testing.T) {
 	must("attest-build-provenance SHA-pinned", pub, `actions/attest-build-provenance@[0-9a-f]{40}`)
 	must("release notes from CHANGELOG", pub, `CHANGELOG\.md`)
 	must("gh release create", pub, `(?s)gh release create .*--verify-tag`)
-	// Release titles keep the tag's "v" ("IronyKeys v0.2.0"), like every earlier release.
-	must("title style", pub, `--title "IronyKeys \$\{GITHUB_REF_NAME\}"`)
+	// Release titles keep the tag's "v" ("oppacrypt-cli v0.2.0"), like every earlier release.
+	must("title style", pub, `--title "oppacrypt-cli \$\{GITHUB_REF_NAME\}"`)
 	must("attest-build-provenance v4", pub, `actions/attest-build-provenance@[0-9a-f]{40} # v4\.`)
 
 	// The curl | sh installer: shellchecked on every PR, dry-run against the
@@ -110,7 +110,7 @@ func TestReleaseContract(t *testing.T) {
 	}
 	vi := r[viIdx:]
 	must("verify-install needs publish", vi, `needs:\s*publish`)
-	must("verify-install checks the attestation", vi, `IRONYKEYS_VERIFY_ATTESTATION: "1"`)
+	must("verify-install checks the attestation", vi, `OPPACRYPT_VERIFY_ATTESTATION: "1"`)
 	must("verify-install runs install.sh for the tag", vi, `sh install\.sh --version "\$\{GITHUB_REF_NAME\}"`)
 	if strings.Contains(vi, ": write") {
 		t.Error("verify-install job must stay read-only")

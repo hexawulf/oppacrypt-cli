@@ -1,5 +1,8 @@
 # IronyKeys Security Audit — 2026-12-04
 
+> IronyKeys was renamed to oppacrypt-cli in v0.5.0. This dated report keeps the names and paths it was
+> written with: `cmd/ironykeys/` is now `cmd/oppacrypt-cli/`.
+
 - Auditor: Mistral Vibe (autonomous run, runbook `2026-12-04-vibe-runbook-ironykeys-s-plus.md`)
 - Scope: the whole repository at `integration/s-plus-0.3.0` (audit started on main `02abedd`)
 - Method: six passes — (1) header parsing and crypto, (2) secrets in memory, (3) privileged
