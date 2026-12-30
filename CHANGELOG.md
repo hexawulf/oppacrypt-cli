@@ -10,6 +10,17 @@ version as the GitHub release notes.
 
 ## [Unreleased]
 
+### Added
+- `install.sh --sha256-amd64 HEX` and `--sha256-arm64 HEX`: the binary for this
+  CPU must have this SHA-256, or the installer stops before running it.
+  Another project can use them to pin the exact binary that it installs.
+
+### Security
+- `install.sh` with `OPPACRYPT_POLKIT=1` now needs one of these checksums or
+  `OPPACRYPT_VERIFY_ATTESTATION=1`. Before, it trusted the `SHA256SUMS` of the
+  release alone, and whoever can replace the binary in a release can replace
+  that file too. The binaries of the releases are unchanged.
+
 ## [0.6.2] - 2026-12-20
 
 Desktop use through `pkexec` works again on current systems, such as Omarchy.

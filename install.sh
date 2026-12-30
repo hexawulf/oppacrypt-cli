@@ -4,11 +4,12 @@
 # Author:        0xWulf (dev@0xwulf.dev)
 # Project:       https://github.com/hexawulf/oppacrypt-cli
 # Description:   Downloads the release binary for this CPU, verifies it against
-#                the release's SHA256SUMS (always) and its GitHub build
-#                attestation (opt-in), and installs it root-owned into
-#                /usr/local/bin. Downloads run as you; only the final copy
-#                uses sudo.
-# Date modified: 2026-12-20
+#                the release's SHA256SUMS (always), a checksum that you pass
+#                in and its GitHub build attestation (opt-in; the polkit
+#                policy needs one of the two), and installs it root-owned
+#                into /usr/local/bin. Downloads run as you; only the final
+#                copy uses sudo.
+# Date modified: 2026-12-30
 #
 # Usage:
 #   curl -fsSL https://raw.githubusercontent.com/hexawulf/oppacrypt-cli/main/install.sh | sh
@@ -17,12 +18,16 @@
 # Options:
 #   --version X.Y.Z   install this release instead of the latest   (env OPPACRYPT_VERSION)
 #   --dir DIR         install into DIR, default /usr/local/bin      (env OPPACRYPT_INSTALL_DIR)
+#   --sha256-amd64 HEX, --sha256-arm64 HEX
+#                     the SHA-256 that the binary for this CPU must have. Needs
+#                     --version. Pass both, and one command fits both CPUs.
 #   --dry-run         show what would happen; download and install nothing
 #   -h, --help        show this help
 #
 # Environment:
 #   OPPACRYPT_VERIFY_ATTESTATION=1   also require `gh attestation verify` to pass
 #   OPPACRYPT_POLKIT=1               also install the polkit policy to /usr/local/share/polkit-1/actions/
+#                                    (needs --sha256-* or OPPACRYPT_VERIFY_ATTESTATION=1)
 #   NO_COLOR=1                       plain output
 #
 # POSIX sh on purpose (dash, busybox ash, bash, zsh). Everything runs inside
@@ -68,12 +73,16 @@ Usage: curl -fsSL https://raw.githubusercontent.com/${REPO}/main/install.sh | sh
 Options:
   --version X.Y.Z   install this release instead of the latest   (env OPPACRYPT_VERSION)
   --dir DIR         install into DIR, default ${DEFAULT_DIR}      (env OPPACRYPT_INSTALL_DIR)
+  --sha256-amd64 HEX, --sha256-arm64 HEX
+                    the SHA-256 that the binary for this CPU must have. Needs
+                    --version. Pass both, and one command fits both CPUs.
   --dry-run         show what would happen; download and install nothing
   -h, --help        show this help
 
 Environment:
   OPPACRYPT_VERIFY_ATTESTATION=1   also require 'gh attestation verify' to pass
-  OPPACRYPT_POLKIT=1               also install the polkit policy (requires default ${DEFAULT_DIR})
+  OPPACRYPT_POLKIT=1               also install the polkit policy (requires default ${DEFAULT_DIR},
+                                   and --sha256-* or OPPACRYPT_VERIFY_ATTESTATION=1)
   NO_COLOR=1                       plain output
 
 The binary is installed root-owned. If you are not root, the final copy
@@ -179,6 +188,16 @@ root_only() {
 	done
 }
 
+# checksum_arg OPTION VALUE: print VALUE in lower case if it is a SHA-256.
+checksum_arg() {
+	sum="$(printf '%s' "$2" | tr 'A-F' 'a-f')"
+	case "$sum" in
+	*[!0-9a-f]* | "") die "$1 needs a SHA-256 (64 hex digits), got '$2'" ;;
+	esac
+	[ "${#sum}" = 64 ] || die "$1 needs a SHA-256 (64 hex digits), got '$2'"
+	printf '%s' "$sum"
+}
+
 check_runtime_tools() {
 	missing=""
 	for t in losetup dmsetup blkid mount umount; do
@@ -197,6 +216,8 @@ main() {
 	version="${OPPACRYPT_VERSION:-}"
 	dir="${OPPACRYPT_INSTALL_DIR:-}"
 	dry_run=0
+	pin_amd64=""
+	pin_arm64=""
 	while [ $# -gt 0 ]; do
 		case "$1" in
 		--version)
@@ -217,6 +238,23 @@ main() {
 			dir="${1#*=}"
 			shift
 			;;
+		--sha256-amd64 | --sha256-arm64)
+			[ $# -ge 2 ] || die "$1 needs a value"
+			pin="$(checksum_arg "$1" "$2")" || exit 1
+			case "$1" in
+			*-amd64) pin_amd64="$pin" ;;
+			*) pin_arm64="$pin" ;;
+			esac
+			shift 2
+			;;
+		--sha256-amd64=* | --sha256-arm64=*)
+			pin="$(checksum_arg "${1%%=*}" "${1#*=}")" || exit 1
+			case "$1" in
+			*-amd64=*) pin_amd64="$pin" ;;
+			*) pin_arm64="$pin" ;;
+			esac
+			shift
+			;;
 		--dry-run)
 			dry_run=1
 			shift
@@ -230,6 +268,12 @@ main() {
 	done
 
 	arch="$(detect_arch)"
+	pin="$pin_amd64"
+	[ "$arch" = amd64 ] || pin="$pin_arm64"
+	if [ -n "$pin_amd64$pin_arm64" ]; then
+		[ -n "$pin" ] || die "no --sha256-${arch} given, and this computer needs the ${arch} binary"
+		[ -n "$version" ] || die "--sha256-${arch} needs --version: a checksum fits one release only"
+	fi
 	base="${OPPACRYPT_BASE_URL:-$DEFAULT_BASE/download}"
 
 	if [ -z "$version" ]; then
@@ -254,6 +298,13 @@ main() {
 	install_polkit="${OPPACRYPT_POLKIT:-0}"
 	if [ "$install_polkit" = 1 ] && [ "$dir" != "$DEFAULT_DIR" ]; then
 		die "OPPACRYPT_POLKIT=1 requires --dir ${DEFAULT_DIR} (the policy hardcodes ${DEFAULT_DIR}/oppacrypt-cli; got ${dir})"
+	fi
+
+	# SHA256SUMS comes from the same release as the binary: whoever can replace
+	# one can replace the other. That is not enough for a program that polkit
+	# runs as root, so its checksum has to come from somewhere else.
+	if [ "$install_polkit" = 1 ] && [ -z "$pin" ] && [ "${OPPACRYPT_VERIFY_ATTESTATION:-0}" != 1 ]; then
+		die "OPPACRYPT_POLKIT=1 needs proof from outside the release that the binary is genuine. Pass --version X.Y.Z with --sha256-${arch} HEX, or set OPPACRYPT_VERIFY_ATTESTATION=1 (needs the GitHub CLI, gh)"
 	fi
 
 	# Tests only: install below this directory instead of /.
@@ -312,6 +363,10 @@ main() {
 	got="$(sha256_of "$tmp/$asset")"
 	[ "$got" = "$want" ] || die "checksum mismatch for ${asset} (got ${got}, want ${want})"
 	ok "SHA-256 verified"
+	if [ -n "$pin" ]; then
+		[ "$got" = "$pin" ] || die "${asset} is not the expected binary (got ${got}, --sha256-${arch} wants ${pin})"
+		ok "SHA-256 matches --sha256-${arch}"
+	fi
 
 	if [ "${OPPACRYPT_VERIFY_ATTESTATION:-0}" = 1 ]; then
 		have gh || die "OPPACRYPT_VERIFY_ATTESTATION=1 needs the GitHub CLI (gh)"

@@ -36,7 +36,7 @@ What [`install.sh`](../install.sh) does, in order:
 1. Picks the build for your CPU: `oppacrypt-cli-linux-amd64` or `oppacrypt-cli-linux-arm64`. It stops on any other OS or CPU.
 2. Finds the latest version through GitHub's `/releases/latest` redirect. No API token, no rate limit.
 3. Downloads the binary and the release's `SHA256SUMS` over HTTPS (`curl`, or `wget` if there is no `curl`).
-4. Stops unless the SHA-256 matches. With `OPPACRYPT_VERIFY_ATTESTATION=1` it also runs `gh attestation verify`.
+4. Stops unless the SHA-256 matches. With `--sha256-amd64` / `--sha256-arm64` the binary must also match the checksum you pass, and with `OPPACRYPT_VERIFY_ATTESTATION=1` it also runs `gh attestation verify`.
 5. Runs the downloaded binary once and stops unless it reports the expected version.
 6. Copies it to `/usr/local/bin/oppacrypt-cli` with mode `755`, through a temporary file and a rename, so a running copy is never half-replaced. If you are not root, only this step uses `sudo`.
 7. Warns about missing system tools (`dmsetup`, `mkfs.exfat`, …) and about an install directory that is not on your `PATH`.
@@ -55,10 +55,11 @@ curl -fsSL https://raw.githubusercontent.com/hexawulf/oppacrypt-cli/main/install
 |---|---|---|---|
 | `--version X.Y.Z` | `OPPACRYPT_VERSION` | latest release | install this version (a leading `v` is fine) |
 | `--dir DIR` | `OPPACRYPT_INSTALL_DIR` | `/usr/local/bin` | install into `DIR` (absolute path) |
+| `--sha256-amd64 HEX`, `--sha256-arm64 HEX` | | | the SHA-256 that the binary for this CPU must have (needs `--version`). Pass both, and one command fits both CPUs |
 | `--dry-run` | | | print the version, URL and target, change nothing |
 | `-h`, `--help` | | | show the help |
 | | `OPPACRYPT_VERIFY_ATTESTATION=1` | off | also require the GitHub build attestation to verify (needs `gh`, logged in) |
-| | `OPPACRYPT_POLKIT=1` | off | also install the polkit policy to `/usr/local/share/polkit-1/actions/dev.0xwulf.oppacrypt.policy` (requires default `/usr/local/bin`) |
+| | `OPPACRYPT_POLKIT=1` | off | also install the polkit policy to `/usr/local/share/polkit-1/actions/dev.0xwulf.oppacrypt.policy` (requires default `/usr/local/bin`, and `--sha256-*` or `OPPACRYPT_VERIFY_ATTESTATION=1`) |
 | | `NO_COLOR=1` | | plain output |
 
 Keep the default directory. You run oppacrypt-cli with `sudo`, and `sudo` only finds programs in its `secure_path` (`/usr/local/bin` is in it on every mainstream distribution). A directory you can write to, such as `~/.local/bin`, also lets any program running as you replace the binary that root later runs. The installer warns in both cases.
@@ -122,7 +123,15 @@ Then change `ironykeys` to `oppacrypt-cli` in your scripts and aliases. Options 
 Desktop integrations (such as the [Oppacrypt Omarchy plugin](https://github.com/hexawulf/oppacrypt)) invoke `/usr/local/bin/oppacrypt-cli` via `pkexec` instead of `sudo`. Install the binary and its polkit policy together:
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/hexawulf/oppacrypt-cli/main/install.sh | OPPACRYPT_POLKIT=1 sh
+curl -fsSL https://raw.githubusercontent.com/hexawulf/oppacrypt-cli/main/install.sh | OPPACRYPT_POLKIT=1 sh -s -- --version 0.6.2 \
+  --sha256-amd64 f6b7cafdf0809043a5cf0854853aa3e1e657125b7c189a7630d6e88328be5009 \
+  --sha256-arm64 7cafbd9c4edf8d5226ee7f1d0913f17704223ba36eabcafbada8400b6b5a45c9
+```
+
+With the policy, the installer needs proof from outside the release that the binary is genuine: `SHA256SUMS` lies next to the binary, so whoever can replace one can replace the other. The two checksums above are that proof for 0.6.2. For any other release, use the build attestation (needs the GitHub CLI, `gh`, logged in):
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/hexawulf/oppacrypt-cli/main/install.sh | OPPACRYPT_VERIFY_ATTESTATION=1 OPPACRYPT_POLKIT=1 sh
 ```
 
 The installer refuses if anyone but root can change `/usr/local/bin`, because the policy lets `close` run as root without a password.
