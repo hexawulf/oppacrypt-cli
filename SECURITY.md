@@ -21,7 +21,7 @@ Instead, report vulnerabilities privately via GitHub Security Advisories (**Secu
 - Reproduction steps or a minimal proof of concept
 - Affected oppacrypt-cli version (`oppacrypt-cli version`), OS, and Go version
 
-Issues in the installer (`install.sh`) are in scope too: it verifies every download against the release's `SHA256SUMS` before anything is written, and can also require the GitHub build attestation (`OPPACRYPT_VERIFY_ATTESTATION=1`).
+Issues in the installer (`install.sh`) are in scope too: it verifies every download against the release's `SHA256SUMS` before anything is written, and can also require a checksum that you pass in (`--sha256-amd64`, `--sha256-arm64`) or the GitHub build attestation (`OPPACRYPT_VERIFY_ATTESTATION=1`). It installs the polkit policy only with one of those two, because `SHA256SUMS` comes from the same release as the binary.
 
 You can expect an initial acknowledgement within 72 hours.
 

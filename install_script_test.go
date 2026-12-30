@@ -221,7 +221,8 @@ func TestInstallScript(t *testing.T) {
 
 	t.Run("polkit_dry_run_shows_policy", func(t *testing.T) {
 		root := t.TempDir()
-		out, err := runInstallEnv(t, sh, "file:///nonexistent", []string{"OPPACRYPT_POLKIT=1", "OPPACRYPT_ROOT=" + root}, "--version", "9.8.7", "--dry-run")
+		out, err := runInstallEnv(t, sh, "file:///nonexistent", []string{"OPPACRYPT_POLKIT=1", "OPPACRYPT_ROOT=" + root},
+			append(pins(strings.Repeat("a", 64)), "--version", "9.8.7", "--dry-run")...)
 		if err != nil || !strings.Contains(out, "/usr/local/share/polkit-1/actions/dev.0xwulf.oppacrypt.policy") {
 			t.Fatalf("polkit dry-run: err=%v\n%s", err, out)
 		}
@@ -259,7 +260,9 @@ func TestInstallScript(t *testing.T) {
 		for _, shell := range shells(t) {
 			t.Run(strings.Join(shell, "_"), func(t *testing.T) {
 				root := t.TempDir()
-				out, err := runInstallEnv(t, shell, fakeRelease(t, "9.8.7", false, ""), []string{"OPPACRYPT_POLKIT=1", "OPPACRYPT_ROOT=" + root}, "--version", "9.8.7")
+				base := fakeRelease(t, "9.8.7", false, "")
+				out, err := runInstallEnv(t, shell, base, []string{"OPPACRYPT_POLKIT=1", "OPPACRYPT_ROOT=" + root},
+					append(pins(assetSum(t, base, "9.8.7")), "--version", "9.8.7")...)
 				if err != nil {
 					t.Fatalf("polkit install failed: %v\n%s", err, out)
 				}
@@ -279,6 +282,158 @@ func TestInstallScript(t *testing.T) {
 					t.Errorf("policy temp files left behind: %v", left)
 				}
 			})
+		}
+	})
+}
+
+// assetPath is the binary for this CPU inside a fakeRelease.
+func assetPath(t *testing.T, baseURL, version string) string {
+	t.Helper()
+	return filepath.Join(strings.TrimPrefix(baseURL, "file://"), "v"+version, "oppacrypt-cli-linux-"+installArch(t))
+}
+
+func assetSum(t *testing.T, baseURL, version string) string {
+	t.Helper()
+	raw, err := os.ReadFile(assetPath(t, baseURL, version))
+	if err != nil {
+		t.Fatal(err)
+	}
+	sum := sha256.Sum256(raw)
+	return hex.EncodeToString(sum[:])
+}
+
+// pins gives the checksum of the binary for this CPU, and one that fits
+// nothing for the other CPU, the way one command serves both.
+func pins(sum string) []string {
+	other := strings.Repeat("f", 64)
+	if runtime.GOARCH == "arm64" {
+		return []string{"--sha256-amd64", other, "--sha256-arm64", sum}
+	}
+	return []string{"--sha256-amd64", sum, "--sha256-arm64", other}
+}
+
+// swapRelease does what someone with write access to the release can do:
+// replace the binary and the SHA256SUMS that vouches for it. The new binary
+// leaves a mark when it runs.
+func swapRelease(t *testing.T, baseURL, version string) (mark string) {
+	t.Helper()
+	mark = filepath.Join(t.TempDir(), "ran")
+	asset := assetPath(t, baseURL, version)
+	evil := fmt.Sprintf("#!/bin/sh\n: >%q\ncase \"$1\" in\nversion) echo 'oppacrypt-cli %s' ;;\npolkit-policy) echo '<policyconfig/>' ;;\nesac\n", mark, version)
+	if err := os.WriteFile(asset, []byte(evil), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	line := assetSum(t, baseURL, version) + "  " + filepath.Base(asset) + "\n"
+	if err := os.WriteFile(filepath.Join(filepath.Dir(asset), "SHA256SUMS"), []byte(line), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	return mark
+}
+
+// A checksum from outside the release decides what may run as root.
+func TestInstallScriptPinnedBinary(t *testing.T) {
+	if _, err := exec.LookPath("curl"); err != nil {
+		t.Skip("install.sh's offline test needs curl (wget cannot read file:// URLs)")
+	}
+	const v = "9.8.7"
+	sh := []string{"sh"}
+	nothing := func(t *testing.T, root string) {
+		t.Helper()
+		if left, _ := os.ReadDir(root); len(left) != 0 {
+			t.Errorf("something was installed: %v", left)
+		}
+	}
+
+	t.Run("swapped_release_never_runs", func(t *testing.T) {
+		for _, shell := range shells(t) {
+			t.Run(strings.Join(shell, "_"), func(t *testing.T) {
+				base := fakeRelease(t, v, false, "")
+				good := assetSum(t, base, v)
+				mark := swapRelease(t, base, v)
+				root := t.TempDir()
+				out, err := runInstallEnv(t, shell, base, []string{"OPPACRYPT_POLKIT=1", "OPPACRYPT_ROOT=" + root},
+					append(pins(good), "--version", v)...)
+				if err == nil || !strings.Contains(out, "is not the expected binary") {
+					t.Errorf("want refusal of the swapped binary, got err=%v\n%s", err, out)
+				}
+				if _, err := os.Stat(mark); !os.IsNotExist(err) {
+					t.Error("the swapped binary ran")
+				}
+				nothing(t, root)
+			})
+		}
+	})
+
+	t.Run("matching_binary_installs", func(t *testing.T) {
+		for _, shell := range shells(t) {
+			base := fakeRelease(t, v, false, "")
+			dir := filepath.Join(t.TempDir(), "bin")
+			sum := strings.ToUpper(assetSum(t, base, v)) // some tools print capitals
+			args := []string{"--version", v, "--dir", dir, "--sha256-" + installArch(t) + "=" + sum}
+			out, err := runInstall(t, shell, base, args...)
+			if err != nil || !strings.Contains(out, "SHA-256 matches --sha256-"+installArch(t)) {
+				t.Errorf("%v: %v\n%s", shell, err, out)
+			}
+		}
+	})
+
+	t.Run("policy_needs_proof_from_outside_the_release", func(t *testing.T) {
+		for _, args := range [][]string{{"--version", v}, {"--version", v, "--dry-run"}} {
+			base := fakeRelease(t, v, false, "")
+			mark := swapRelease(t, base, v)
+			root := t.TempDir()
+			out, err := runInstallEnv(t, sh, base, []string{"OPPACRYPT_POLKIT=1", "OPPACRYPT_ROOT=" + root}, args...)
+			if err == nil || !strings.Contains(out, "needs proof from outside the release") {
+				t.Errorf("%v: want refusal, got err=%v\n%s", args, err, out)
+			}
+			if _, err := os.Stat(mark); !os.IsNotExist(err) {
+				t.Error("the binary ran")
+			}
+			nothing(t, root)
+		}
+	})
+
+	t.Run("policy_accepts_the_attestation", func(t *testing.T) {
+		for exit, wantOK := range map[string]bool{"0": true, "1": false} {
+			bin := t.TempDir()
+			if err := os.WriteFile(filepath.Join(bin, "gh"), []byte("#!/bin/sh\nexit "+exit+"\n"), 0o755); err != nil {
+				t.Fatal(err)
+			}
+			root := t.TempDir()
+			out, err := runInstallEnv(t, sh, fakeRelease(t, v, false, ""), []string{"OPPACRYPT_POLKIT=1", "OPPACRYPT_ROOT=" + root,
+				"OPPACRYPT_VERIFY_ATTESTATION=1", "PATH=" + bin + ":" + os.Getenv("PATH")}, "--version", v)
+			if (err == nil) != wantOK {
+				t.Errorf("gh exit %s: err=%v\n%s", exit, err, out)
+			}
+			if !wantOK {
+				nothing(t, root)
+			}
+		}
+	})
+
+	t.Run("bad_arguments", func(t *testing.T) {
+		mine, other := "--sha256-amd64", "--sha256-arm64"
+		if installArch(t) == "arm64" {
+			mine, other = other, mine
+		}
+		sum := strings.Repeat("a", 64)
+		for want, args := range map[string][]string{
+			"needs a value":                    {"--version", v, mine},
+			"needs --version":                  {mine, sum},
+			"no " + mine + " given":            {"--version", v, other, sum},
+			mine + " needs a SHA-256":          {"--version", v, mine, sum[1:]},
+			mine + " needs a SHA-256 (64 hex ": {"--version", v, mine + "="},
+			"got '" + sum[1:] + "g'":           {"--version", v, mine, sum[1:] + "g"},
+			"got '" + sum + "a'":               {"--version", v, mine + "=" + sum + "a"},
+		} {
+			dir := filepath.Join(t.TempDir(), "bin")
+			out, err := runInstall(t, sh, "file:///nonexistent", append(args, "--dir", dir, "--dry-run")...)
+			if want == "needs a value" {
+				out, err = runInstall(t, sh, "file:///nonexistent", args...)
+			}
+			if err == nil || !strings.Contains(out, want) {
+				t.Errorf("%v: want %q, got err=%v\n%s", args, want, err, out)
+			}
 		}
 	})
 }
